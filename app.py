@@ -278,6 +278,13 @@ def _probe_with_ffmpeg_fallback(target: str | Path) -> dict[str, Any]:
         height = int(vid_match.group(3))
 
     has_audio = re.search(r"Stream\s+#\d+:\d+.*?: Audio:", stderr) is not None
+    audio_codec = None
+    audio_bitrate_kbps = None
+    aud_match = re.search(r"Audio:\s*([a-zA-Z0-9_]+)(?:.*?(\d+)\s*kb/s)?", stderr)
+    if aud_match:
+        audio_codec = aud_match.group(1).lower()
+        if aud_match.group(2):
+            audio_bitrate_kbps = int(aud_match.group(2))
     size = target.stat().st_size if isinstance(target, Path) and target.exists() else None
 
     return {
@@ -285,8 +292,10 @@ def _probe_with_ffmpeg_fallback(target: str | Path) -> dict[str, Any]:
         "size": size,
         "width": width,
         "height": height,
-        "codec": codec,
+        "codec": codec.lower() if codec else None,
         "has_audio": has_audio,
+        "audio_codec": audio_codec,
+        "audio_bitrate_kbps": audio_bitrate_kbps,
     }
 
 
@@ -336,14 +345,23 @@ def _probe_with_ffprobe(target: str | Path) -> dict[str, Any]:
     width = (video_stream or {}).get("width")
     height = (video_stream or {}).get("height")
     codec = (video_stream or {}).get("codec_name")
+    audio_codec = (audio_stream or {}).get("codec_name")
+    audio_bitrate_kbps = None
+    if audio_stream and audio_stream.get("bit_rate"):
+        try:
+            audio_bitrate_kbps = int(audio_stream["bit_rate"]) // 1000
+        except (TypeError, ValueError):
+            audio_bitrate_kbps = None
 
     return {
         "duration": duration,
         "size": size,
         "width": int(width) if width else None,
         "height": int(height) if height else None,
-        "codec": codec,
+        "codec": codec.lower() if codec else None,
         "has_audio": audio_stream is not None,
+        "audio_codec": audio_codec.lower() if audio_codec else None,
+        "audio_bitrate_kbps": audio_bitrate_kbps,
     }
 
 
@@ -461,7 +479,55 @@ def _probe_url_sync(url: str) -> dict[str, Any]:
     raise RuntimeError(_friendly_extract_error(url, yt_err_msg or "Invalid media URL"))
 
 
-def _download_with_ytdlp_sync(url: str, job_dir: Path, job: dict[str, Any]) -> tuple[Path, str, str]:
+def _select_ytdlp_format(mode: str, preset: str, target_mb: Optional[float]) -> str:
+    if mode == "original":
+        return "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
+    if mode == "preset":
+        if preset == "high":
+            return "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"
+        if preset == "balanced":
+            return "bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/bv*[height<=480]+ba/b[height<=480]/bv*[height<=720]+ba/b[height<=720]/b"
+        if preset == "small":
+            return "bv*[height<=360][ext=mp4]+ba[ext=m4a]/b[height<=360][ext=mp4]/bv*[height<=360]+ba/b[height<=360]/bv*[height<=480]+ba/b[height<=480]/b"
+    if mode == "target_mb":
+        mb = float(target_mb or 15.0)
+        if mb <= 10.0:
+            return "bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"
+        if mb <= 30.0:
+            return "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"
+        return "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b[height<=1080]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"
+    return "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
+
+
+def _build_scale_vf(src_width: Optional[int], src_height: Optional[int], max_h: int) -> Optional[str]:
+    if not src_height or src_height > max_h:
+        return f"scale=-2:'min({max_h},ih)':flags=fast_bilinear"
+    if (src_width and src_width % 2 != 0) or (src_height % 2 != 0):
+        return "scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear"
+    return None
+
+
+def _build_audio_args(
+    has_audio: bool,
+    audio_codec: Optional[str],
+    audio_bitrate_kbps: Optional[int],
+    target_kbps: int,
+) -> list[str]:
+    if not has_audio:
+        return ["-an"]
+    if audio_codec == "aac" and audio_bitrate_kbps and audio_bitrate_kbps <= target_kbps + 16:
+        return ["-c:a", "copy"]
+    return ["-c:a", "aac", "-ac", "2", "-b:a", f"{target_kbps}k"]
+
+
+def _download_with_ytdlp_sync(
+    url: str,
+    job_dir: Path,
+    job: dict[str, Any],
+    mode: str = "preset",
+    preset: str = "balanced",
+    target_mb: Optional[float] = None,
+) -> tuple[Path, str, str]:
     import yt_dlp  # type: ignore
 
     def hook(d: dict[str, Any]) -> None:
@@ -478,7 +544,7 @@ def _download_with_ytdlp_sync(url: str, job_dir: Path, job: dict[str, Any]) -> t
             job["stage_label"] = "กำลังรวมไฟล์เสียงและภาพ..."
 
     ydl_opts = {
-        "format": "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+        "format": _select_ytdlp_format(mode, preset, target_mb),
         "merge_output_format": "mp4",
         "noplaylist": True,
         "quiet": True,
@@ -487,6 +553,7 @@ def _download_with_ytdlp_sync(url: str, job_dir: Path, job: dict[str, Any]) -> t
         "progress_hooks": [hook],
         "socket_timeout": 30,
         "retries": 3,
+        "concurrent_fragment_downloads": 4,
         "http_headers": {"User-Agent": USER_AGENT},
     }
     ffmpeg_bin = get_ffmpeg_bin()
@@ -646,7 +713,7 @@ async def process_job(job_id: str) -> None:
             yt_err = ""
             try:
                 source_path, title, platform = await asyncio.to_thread(
-                    _download_with_ytdlp_sync, url, job_dir, job
+                    _download_with_ytdlp_sync, url, job_dir, job, mode, preset, target_mb
                 )
                 job["title"] = title
                 job["platform"] = platform
@@ -675,7 +742,10 @@ async def process_job(job_id: str) -> None:
             duration = float(src_info.get("duration") or 0.0)
             src_width = src_info.get("width")
             src_height = src_info.get("height")
+            src_codec = src_info.get("codec")
             has_audio = bool(src_info.get("has_audio"))
+            audio_codec = src_info.get("audio_codec")
+            audio_bitrate_kbps = src_info.get("audio_bitrate_kbps")
 
             job["original_size"] = original_size
             job["duration"] = duration or None
@@ -709,37 +779,86 @@ async def process_job(job_id: str) -> None:
 
             elif mode == "preset":
                 preset_map = {
-                    "high": {"max_h": 720, "crf": "24", "preset": "veryfast", "ab": "128k", "label": "720p ชัด"},
-                    "balanced": {"max_h": 480, "crf": "28", "preset": "veryfast", "ab": "96k", "label": "480p สมดุล"},
-                    "small": {"max_h": 360, "crf": "32", "preset": "faster", "ab": "64k", "label": "360p เล็กสุด"},
+                    "high": {
+                        "max_h": 720,
+                        "crf": "25",
+                        "preset": "superfast",
+                        "maxrate": "1500k",
+                        "bufsize": "3000k",
+                        "fpsmax": "30",
+                        "ab": 128,
+                        "copy_max_kbps": 1300,
+                        "label": "720p ชัด",
+                    },
+                    "balanced": {
+                        "max_h": 480,
+                        "crf": "29",
+                        "preset": "superfast",
+                        "maxrate": "750k",
+                        "bufsize": "1500k",
+                        "fpsmax": "30",
+                        "ab": 96,
+                        "copy_max_kbps": 650,
+                        "label": "480p สมดุล",
+                    },
+                    "small": {
+                        "max_h": 360,
+                        "crf": "33",
+                        "preset": "ultrafast",
+                        "maxrate": "400k",
+                        "bufsize": "800k",
+                        "fpsmax": "24",
+                        "ab": 64,
+                        "copy_max_kbps": 380,
+                        "label": "360p เล็กสุด",
+                    },
                 }
                 cfg = preset_map.get(preset, preset_map["balanced"])
-                vf = f"scale=-2:'min({cfg['max_h']},ih)'"
-                cmd = [
-                    ffmpeg_bin,
-                    "-y",
-                    "-i",
-                    str(source_path),
-                    "-vf",
-                    vf,
-                    "-c:v",
-                    "libx264",
-                    "-crf",
-                    cfg["crf"],
-                    "-preset",
-                    cfg["preset"],
-                    "-pix_fmt",
-                    "yuv420p",
-                ]
-                if has_audio:
-                    cmd += ["-c:a", "aac", "-b:a", cfg["ab"]]
-                else:
-                    cmd += ["-an"]
-                cmd += ["-movflags", "+faststart", str(output_path)]
+                src_kbps = (original_size * 8.0) / (duration * 1000.0) if duration > 0 else float("inf")
 
-                await run_ffmpeg_with_progress(
-                    cmd, duration, 50.0, 98.0, job, f"กำลังบีบอัดวิดีโอ ({cfg['label']})..."
-                )
+                if src_codec == "h264" and src_height and src_height <= cfg["max_h"] and src_kbps <= cfg["copy_max_kbps"]:
+                    cmd = [
+                        ffmpeg_bin,
+                        "-y",
+                        "-i",
+                        str(source_path),
+                        "-c",
+                        "copy",
+                        "-movflags",
+                        "+faststart",
+                        str(output_path),
+                    ]
+                    await run_ffmpeg_with_progress(
+                        cmd, duration, 50.0, 96.0, job, f"ไฟล์เหมาะสมอยู่แล้ว กำลังจัดเตรียมทันที ({cfg['label']})..."
+                    )
+                    job["note"] = "ไฟล์ต้นฉบับมีความละเอียดและขนาดกะทัดรัดอยู่แล้ว — จัดเตรียมไฟล์ทันทีโดยไม่ต้องเข้ารหัสซ้ำ"
+                else:
+                    vf = _build_scale_vf(src_width, src_height, cfg["max_h"])
+                    cmd = [ffmpeg_bin, "-y", "-threads", "0", "-i", str(source_path)]
+                    if vf:
+                        cmd += ["-vf", vf]
+                    cmd += [
+                        "-fpsmax",
+                        cfg["fpsmax"],
+                        "-c:v",
+                        "libx264",
+                        "-crf",
+                        cfg["crf"],
+                        "-maxrate",
+                        cfg["maxrate"],
+                        "-bufsize",
+                        cfg["bufsize"],
+                        "-preset",
+                        cfg["preset"],
+                        "-pix_fmt",
+                        "yuv420p",
+                    ]
+                    cmd += _build_audio_args(has_audio, audio_codec, audio_bitrate_kbps, cfg["ab"])
+                    cmd += ["-movflags", "+faststart", str(output_path)]
+
+                    await run_ffmpeg_with_progress(
+                        cmd, duration, 50.0, 98.0, job, f"กำลังบีบอัดวิดีโอความเร็วสูง ({cfg['label']})..."
+                    )
 
             elif mode == "target_mb":
                 clamped_mb = max(1.0, min(500.0, float(target_mb or 15.0)))
@@ -765,7 +884,7 @@ async def process_job(job_id: str) -> None:
                     )
                 else:
                     safe_duration = max(duration, 1.0)
-                    total_kbps = (clamped_mb * 8192.0 * 0.93) / safe_duration
+                    total_kbps = (clamped_mb * 8192.0 * 0.90) / safe_duration
 
                     if has_audio:
                         if total_kbps >= 900:
@@ -780,8 +899,8 @@ async def process_job(job_id: str) -> None:
                         audio_kbps = 0
 
                     video_kbps = max(80, int(total_kbps - audio_kbps))
-                    maxrate_kbps = int(video_kbps * 1.4)
-                    bufsize_kbps = int(video_kbps * 2)
+                    maxrate_kbps = int(video_kbps * 1.2)
+                    bufsize_kbps = int(video_kbps * 1.5)
 
                     if video_kbps < 350:
                         max_h = 360
@@ -792,16 +911,13 @@ async def process_job(job_id: str) -> None:
                     else:
                         max_h = 1080
 
-                    vf = f"scale=-2:'min({max_h},ih)'"
-                    passlog = str(job_dir / "ffmpeg2pass")
-
-                    pass1_cmd = [
-                        ffmpeg_bin,
-                        "-y",
-                        "-i",
-                        str(source_path),
-                        "-vf",
-                        vf,
+                    vf = _build_scale_vf(src_width, src_height, max_h)
+                    cmd = [ffmpeg_bin, "-y", "-threads", "0", "-i", str(source_path)]
+                    if vf:
+                        cmd += ["-vf", vf]
+                    cmd += [
+                        "-fpsmax",
+                        "30",
                         "-c:v",
                         "libx264",
                         "-b:v",
@@ -811,66 +927,22 @@ async def process_job(job_id: str) -> None:
                         "-bufsize",
                         f"{bufsize_kbps}k",
                         "-preset",
-                        "veryfast",
+                        "superfast",
                         "-pix_fmt",
                         "yuv420p",
-                        "-pass",
-                        "1",
-                        "-passlogfile",
-                        passlog,
-                        "-an",
-                        "-f",
-                        "mp4",
-                        os.devnull,
                     ]
+                    cmd += _build_audio_args(has_audio, audio_codec, audio_bitrate_kbps, audio_kbps)
+                    cmd += ["-movflags", "+faststart", str(output_path)]
+
                     await run_ffmpeg_with_progress(
-                        pass1_cmd,
+                        cmd,
                         safe_duration,
                         50.0,
-                        72.0,
-                        job,
-                        f"กำลังวิเคราะห์วิดีโอ รอบที่ 1/2 (เป้าหมาย {clamped_mb:g} MB)...",
-                    )
-
-                    pass2_cmd = [
-                        ffmpeg_bin,
-                        "-y",
-                        "-i",
-                        str(source_path),
-                        "-vf",
-                        vf,
-                        "-c:v",
-                        "libx264",
-                        "-b:v",
-                        f"{video_kbps}k",
-                        "-maxrate",
-                        f"{maxrate_kbps}k",
-                        "-bufsize",
-                        f"{bufsize_kbps}k",
-                        "-preset",
-                        "veryfast",
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-pass",
-                        "2",
-                        "-passlogfile",
-                        passlog,
-                    ]
-                    if has_audio:
-                        pass2_cmd += ["-c:a", "aac", "-b:a", f"{audio_kbps}k"]
-                    else:
-                        pass2_cmd += ["-an"]
-                    pass2_cmd += ["-movflags", "+faststart", str(output_path)]
-
-                    await run_ffmpeg_with_progress(
-                        pass2_cmd,
-                        safe_duration,
-                        72.0,
                         98.0,
                         job,
-                        f"กำลังบีบอัดวิดีโอ รอบที่ 2/2 (เป้าหมาย {clamped_mb:g} MB)...",
+                        f"กำลังบีบอัดวิดีโอความเร็วสูง (เป้าหมาย ≤ {clamped_mb:g} MB)...",
                     )
-                    job["note"] = f"บีบอัดแบบ 2-Pass libx264 ({video_kbps} kbps วิดีโอ / {audio_kbps} kbps เสียง)"
+                    job["note"] = f"บีบอัดความเร็วสูง (เป้าหมาย ≤ {clamped_mb:g} MB · {video_kbps} kbps วิดีโอ)"
 
             # 4. Finalize & probe compressed file
             if not output_path.exists() or output_path.stat().st_size == 0:

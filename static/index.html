@@ -205,7 +205,7 @@
                 <span class="preset-name">ชัด · 720p</span>
                 <span class="preset-tag tag-hd">High</span>
               </div>
-              <p class="preset-desc">ลดขนาดพอประมาณ ภาพคมชัดเหมาะสำหรับเก็บไว้ดูหรือโพสต์ต่อ (CRF 24 · 128 kbps)</p>
+              <p class="preset-desc">คมชัดสูงสุด 30fps เหมาะสำหรับเก็บดูหรือโพสต์ต่อ (เข้ารหัสเร็ว · 128 kbps)</p>
             </button>
 
             <button type="button" class="preset-card active" data-preset="balanced" aria-pressed="true">
@@ -213,7 +213,7 @@
                 <span class="preset-name">สมดุล · 480p</span>
                 <span class="preset-tag tag-rec">แนะนำ</span>
               </div>
-              <p class="preset-desc">คุ้มค่าที่สุด ไฟล์เล็กลงมากโดยยังดูชัดเจนบนมือถือและแชท (CRF 28 · 96 kbps)</p>
+              <p class="preset-desc">เร็วและคุ้มค่าที่สุด ไฟล์เล็กดูชัดเจนบนมือถือและแชท (30fps · 96 kbps)</p>
             </button>
 
             <button type="button" class="preset-card" data-preset="small" aria-pressed="false">
@@ -221,7 +221,7 @@
                 <span class="preset-name">ไฟล์เล็กสุด · 360p</span>
                 <span class="preset-tag tag-small">Small</span>
               </div>
-              <p class="preset-desc">เน้นประหยัดพื้นที่และส่งไฟล์ไวผ่าน LINE / Discord / อีเมล (CRF 32 · 64 kbps)</p>
+              <p class="preset-desc">บีบอัดไวที่สุด เน้นไฟล์เล็กส่งง่ายผ่าน LINE / Discord / อีเมล (24fps · 64 kbps)</p>
             </button>
           </div>
         </div>
@@ -247,7 +247,7 @@
               </div>
             </div>
           </div>
-          <p class="helper-note">ใช้การเข้ารหัสแบบ <strong>2-Pass libx264</strong> เพื่อคำนวณบิตเรตและปรับความละเอียดอัตโนมัติให้ไฟล์ใกล้เคียงขนาดเป้าหมาย หากต้นฉบับเล็กกว่าอยู่แล้วจะไม่บีบอัดซ้ำ</p>
+          <p class="helper-note">คำนวณบิตเรตและปรับความละเอียดอัตโนมัติแบบ <strong>Fast Single-Pass</strong> เพื่อให้บีบอัดได้รวดเร็วและได้ไฟล์ใกล้เคียงขนาดเป้าหมาย หากต้นฉบับเล็กกว่าอยู่แล้วจะจัดเตรียมทันทีโดยไม่เข้ารหัสซ้ำ</p>
         </div>
 
         <!-- Original Panel -->
