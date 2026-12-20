@@ -217,10 +217,40 @@ def evict_finished_jobs() -> None:
 
 
 def _normalize_cookies_to_netscape(raw_cookies: str) -> str:
-    """Accept Netscape cookies.txt or raw Cookie header (c_user=...; xs=...) and emit Netscape format."""
+    """Accept Netscape cookies.txt, Cookie-Editor JSON array, or raw Cookie header (c_user=...; xs=...)."""
     text = (raw_cookies or "").strip()
     if not text:
         return ""
+
+    # 1. Cookie-Editor / EditThisCookie JSON array format
+    if text.startswith("["):
+        try:
+            items = json.loads(text)
+            if isinstance(items, list):
+                json_rows: list[str] = []
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    name = re.sub(r"[\r\n\t]", "", str(item.get("name") or "").strip())
+                    val = re.sub(r"[\r\n\t]", "", str(item.get("value") or "").strip())
+                    if not name or not val:
+                        continue
+                    domain = re.sub(r"[\r\n\t]", "", str(item.get("domain") or ".facebook.com").strip())
+                    if not domain:
+                        domain = ".facebook.com"
+                    include_sub = "TRUE" if domain.startswith(".") else "FALSE"
+                    path = re.sub(r"[\r\n\t]", "", str(item.get("path") or "/").strip()) or "/"
+                    secure = "TRUE" if item.get("secure", True) else "FALSE"
+                    raw_exp = item.get("expirationDate") or item.get("expiry") or 0
+                    try:
+                        exp = max(0, int(float(raw_exp)))
+                    except (TypeError, ValueError):
+                        exp = 0
+                    json_rows.append(f"{domain}\t{include_sub}\t{path}\t{secure}\t{exp}\t{name}\t{val}")
+                if json_rows:
+                    return "# Netscape HTTP Cookie File\n" + "\n".join(json_rows) + "\n"
+        except (json.JSONDecodeError, ValueError):
+            pass
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     netscape_rows: list[str] = []
@@ -327,11 +357,20 @@ def get_tool_versions() -> dict[str, Any]:
     except Exception:
         pass
 
+    impersonation_ok = False
+    try:
+        import curl_cffi  # type: ignore  # noqa: F401
+
+        impersonation_ok = True
+    except Exception:
+        pass
+
     return {
         "ok": bool(ffmpeg_path and yt_dlp_ok),
         "ffmpeg": bool(ffmpeg_path),
         "ffprobe": bool(ffprobe_path),
         "yt_dlp": yt_dlp_ok,
+        "impersonation": impersonation_ok,
         "ffmpeg_version": ffmpeg_version,
         "yt_dlp_version": yt_dlp_version,
     }

@@ -158,17 +158,17 @@
                 Cookies จะเก็บชั่วคราวในแท็บเบราว์เซอร์นี้เท่านั้น (<code>sessionStorage</code>) ไม่บันทึกบนเซิร์ฟเวอร์ และลบไฟล์ชั่วคราวทันทีหลังดึงคลิปเสร็จ
               </p>
               <div class="cookie-actions-row">
-                <input type="file" id="cookie-file-input" class="sr-only" accept=".txt,text/plain">
-                <button type="button" id="cookie-upload-btn" class="btn btn-sm">อัปโหลด cookies.txt</button>
+                <input type="file" id="cookie-file-input" class="sr-only" accept=".txt,.json,text/plain,application/json">
+                <button type="button" id="cookie-upload-btn" class="btn btn-sm">อัปโหลด cookies.txt / .json</button>
                 <button type="button" id="clear-cookie-btn" class="btn btn-sm btn-ghost" disabled>ล้าง Cookies</button>
               </div>
               <textarea
                 id="cookie-text-input"
                 class="cookie-textarea"
                 spellcheck="false"
-                placeholder="วางเนื้อหาไฟล์ cookies.txt (Netscape format) หรือข้อความ Cookie เช่น c_user=...; xs=... ที่นี่"
+                placeholder="รองรับทั้ง cookies.txt (Netscape), JSON จากส่วนเสริม Cookie-Editor, หรือข้อความ c_user=...; xs=..."
               ></textarea>
-              <p class="cookie-tip">ต้องการแบบไม่ต้องส่ง Cookies เลย? กดแท็บ <strong>กลุ่มส่วนตัว FB</strong> ด้านบนเพื่อใช้ปุ่ม Bookmarklet บนมือถือ Android ครับ</p>
+              <p class="cookie-tip"><strong>วิธีดึง Cookies บนมือถือ Android (ง่ายสุด):</strong> ใช้แอป <strong>Firefox Android</strong> ติดตั้งส่วนเสริม <em>Cookie-Editor</em> → ล็อกอิน facebook.com → เปิด Cookie-Editor กด Export (JSON หรือ Header String) แล้วนำมาวางที่นี่ จากนั้นก๊อปลิงก์คลิปจากแอป Facebook มาวางได้เลยครับ</p>
             </div>
           </div>
 

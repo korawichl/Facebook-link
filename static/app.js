@@ -325,12 +325,13 @@
            .replace(/\\\\+\\//g,'/')
            .replace(/\\\\"/g,'"')
            .replace(/&amp;/gi,'&')
+           .replace(/&quot;/gi,'"')
            .trim()
-           .replace(/[\\\\"',;)\\]]+$/,'');
+           .replace(/[\\\\"',;)\\]<]+$/,'');
         return /^https?:\\/\\//i.test(s)?s:null;
       }
       var h=document.documentElement.innerHTML||'';
-      var ks=['browser_native_hd_url','playable_url_quality_hd','hd_src_no_ratelimit','hd_src','browser_native_sd_url','playable_url','sd_src_no_ratelimit','sd_src'];
+      var ks=['browser_native_hd_url','playable_url_quality_hd','hd_src_no_ratelimit','hd_src','progressive_url','browser_native_sd_url','playable_url','sd_src_no_ratelimit','sd_src'];
       var v=null,a='';
       for(var i=0;i<ks.length&&!v;i++){
         var rx=new RegExp('\\\\\\\\?"'+ks[i]+'\\\\\\\\?"\\\\s*:\\\\s*\\\\\\\\?"(https?:[^"\\\\\\\\]*(?:\\\\\\\\.[^"\\\\\\\\]*)*)\\\\\\\\?"','i');
@@ -354,6 +355,21 @@
         }
         if(bv)v=bv;
       }
+      if(!v){
+        var xrx=/(?:<|&lt;|\\\\u003[cC])BaseURL(?:>|&gt;|\\\\u003[eE])(https?:[^<\\\\&]*(?:(?:&amp;|\\\\u0026|\\\\+\\/)[^<\\\\&]*)*?)(?:<|&lt;|\\\\u003[cC])(?:\\\\+\\/|\\/)BaseURL/gi,xm,xbv='',xbh=-1;
+        while((xm=xrx.exec(h))!==null){
+          var xu=u(xm[1]);if(!xu||!/\\.mp4/i.test(xu))continue;
+          var xctx=h.slice(Math.max(0,xm.index-420),xm.index);
+          if(/audio(?:\\\\+\\/|\\/)mp4|contentType=(?:\\\\?"|&quot;)?audio/i.test(xctx)){
+            if(!a)a=xu;
+          }else{
+            var xhm=/height=(?:\\\\?"|&quot;)?(\\d+)/i.exec(xctx);
+            var xht=xhm?parseInt(xhm[1],10):0;
+            if(!xbv||xht>xbh){xbv=xu;xbh=xht;}
+          }
+        }
+        if(xbv)v=xbv;
+      }
       if(!v&&window.performance&&performance.getEntriesByType){
         var es=performance.getEntriesByType('resource')||[];
         var mp4s=[];
@@ -373,6 +389,10 @@
           var s=vids[j].currentSrc||vids[j].src||'';
           if(/^https?:\\/\\//i.test(s))v=s;
         }
+      }
+      if(!v){
+        var fbrx=/https?:(?:\\\\+\\/|\\/){2}[^"'\\s<>]*fbcdn\\.net[^"'\\s<>]*\\.mp4[^"'\\s<>]*/gi,fm;
+        while((fm=fbrx.exec(h))!==null&&!v){v=u(fm[0]);}
       }
       if(!v){
         alert('No video found on this page yet. Open the video post, press Play for 1 second, then tap this bookmark again.');
@@ -652,13 +672,22 @@
       }
     }
 
+    // 2025/2026 progressive_urls array entries
+    const progRx = /\\?"progressive_url\\?"\s*:\s*\\?"(https?:[^"\\]*(?:\\.[^"\\]*)*)\\?"/gi;
+    let pm;
+    while ((pm = progRx.exec(html)) !== null) {
+      const ctx = html.slice(Math.max(0, pm.index - 180), Math.min(html.length, pm.index + pm[0].length + 180));
+      const isHd = /quality\\?"\s*:\s*\\?"(?:HD|HIGH)|height\\?"\s*:\s*(?:720|1080|1440|2160)\b/i.test(ctx);
+      add(pm[1], isHd ? 'HD' : 'SD', isHd ? 'fb-q-hd' : 'fb-q-sd', 'progressive_url', isHd ? 92 : 76);
+    }
+
     const ogRx = /<meta\b[^>]*property=["']og:video(?::secure_url|:url)?["'][^>]*content=["']([^"']+)["']/gi;
     let om;
     while ((om = ogRx.exec(html)) !== null) {
       add(om[1], 'OG', 'fb-q-other', 'og:video', 70);
     }
 
-    // DASH base_url streams (brace-scoped context for audio vs video)
+    // DASH base_url JSON streams (brace-scoped context for audio vs video)
     const dashRx = /\\?"base_url\\?"\s*:\s*\\?"(https?:[^"\\]*(?:\\.[^"\\]*)*)\\?"/gi;
     let dm;
     while ((dm = dashRx.exec(html)) !== null) {
@@ -675,6 +704,22 @@
       } else {
         const isHd = /height\\?"\s*:\s*(?:720|1080|1440|2160)\b/i.test(ctx);
         add(raw, isHd ? 'DASH HD' : 'DASH Video', isHd ? 'fb-q-hd' : 'fb-q-sd', 'base_url', isHd ? 45 : 40, { isDash: true });
+      }
+    }
+
+    // DASH XML manifest <BaseURL>...</BaseURL> (raw, HTML-encoded, or JSON \u003C escaped)
+    const xmlDashRx = /(?:<|&lt;|\\u003[cC])BaseURL(?:>|&gt;|\\u003[eE])(https?:[^<\\&]*(?:(?:&amp;|\\u0026|\\+\/)[^<\\&]*)*?)(?:<|&lt;|\\u003[cC])(?:\\+\/|\/)BaseURL/gi;
+    let xm;
+    while ((xm = xmlDashRx.exec(html)) !== null) {
+      const raw = xm[1];
+      if (!/\.mp4/i.test(raw)) continue;
+      const xctx = html.slice(Math.max(0, xm.index - 420), xm.index);
+      const isAudio = /audio(?:\\+\/|\/)mp4|contentType=(?:\\?"|&quot;)?audio/i.test(xctx);
+      if (isAudio) {
+        add(raw, 'DASH Audio', 'fb-q-other', 'dash_manifest (audio)', 36, { isDash: true, isAudio: true });
+      } else {
+        const isHd = /height=(?:\\?"|&quot;)?(?:720|1080|1440|2160)\b/i.test(xctx);
+        add(raw, isHd ? 'DASH HD' : 'DASH Video', isHd ? 'fb-q-hd' : 'fb-q-sd', 'dash_manifest', isHd ? 46 : 41, { isDash: true });
       }
     }
 
