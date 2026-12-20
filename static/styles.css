@@ -1500,6 +1500,35 @@ kbd {
   margin-bottom: 4px;
 }
 
+.browser-note {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  color: #FDE68A;
+  font-size: 0.79rem;
+  line-height: 1.5;
+}
+
+.browser-note code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.28);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.vs-helper-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vs-helper-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
 @media (max-width: 600px) {
   .app-shell {
     padding: 18px 14px 44px;
@@ -1564,6 +1593,15 @@ kbd {
 
   .bookmarklet-drag-link {
     display: none;
+  }
+
+  .vs-helper-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .vs-helper-row .btn {
+    width: 100%;
   }
 
   .cookie-drawer-toggle {

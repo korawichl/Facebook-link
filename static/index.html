@@ -207,11 +207,15 @@
             <div class="bookmarklet-head">
               <div>
                 <div class="bookmarklet-title-row">
-                  <h3>วิธีที่ 1: ปุ่ม Bookmarklet 1 แตะ (Samsung Browser / Chrome มือถือ)</h3>
+                  <h3>วิธีที่ 1: ปุ่ม Bookmarklet 1 แตะ (แนะนำสำหรับ Google Chrome มือถือ &amp; PC)</h3>
                   <span class="preset-tag tag-rec">ปลอดภัยสุด · ไม่ใช้ Cookies</span>
                 </div>
-                <p>ตั้งค่าครั้งเดียวบนเบราว์เซอร์มือถือ ใช้ดึงวิดีโอจากกลุ่มส่วนตัวที่คุณล็อกอินอยู่ (รวมถึงคลิปแบบแยกภาพ/เสียง DASH) ส่งกลับมาบีบอัดที่หน้านี้อัตโนมัติ</p>
+                <p>ตั้งค่าครั้งเดียวบน <strong>Google Chrome</strong> ใช้ดึงวิดีโอจากกลุ่มส่วนตัวที่คุณล็อกอินอยู่ (รองรับทั้ง MP4 ตรงและแบบแยกภาพ/เสียง DASH) ส่งกลับมาบีบอัดที่หน้านี้อัตโนมัติ</p>
               </div>
+            </div>
+
+            <div class="browser-note">
+              <strong>หมายเหตุสำหรับ Samsung Browser:</strong> แอป Samsung Internet ไม่อนุญาตให้บันทึกบุ๊กมาร์กที่ขึ้นต้นด้วย <code>javascript:</code> (จะฟ้องว่า URL ไม่ถูกต้อง) — แนะนำให้เปิดเว็บนี้ใน <strong>Google Chrome บนมือถือ</strong> เพื่อบันทึกบุ๊กมาร์ก <strong>หรือ</strong> ใช้ <strong>วิธีที่ 2 (<code>view-source:</code>)</strong> ด้านล่างบน Samsung Browser ได้เลยครับ
             </div>
 
             <div class="bookmarklet-cta-row">
@@ -220,7 +224,7 @@
                   <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                   <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                 </svg>
-                คัดลอกโค้ด Bookmarklet
+                คัดลอกโค้ด Bookmarklet (สำหรับ Chrome)
               </button>
               <a id="bookmarklet-drag-link" class="btn btn-tonal bookmarklet-drag-link" href="#" title="สำหรับคอมพิวเตอร์: ลากปุ่มนี้ไปวางที่แถบ Bookmarks ได้เลย">
                 ดึงคลิป FB (ลากลงแถบบุ๊กมาร์กบน PC)
@@ -228,23 +232,35 @@
             </div>
 
             <ol class="mobile-steps">
-              <li><strong>แตะ "คัดลอกโค้ด Bookmarklet"</strong> ด้านบน</li>
-              <li><strong>สร้างบุ๊กมาร์ก 1 ครั้ง:</strong> กดรูปดาว (เพิ่มบุ๊กมาร์กหน้านี้) → กดแก้ไข → ตั้งชื่อสั้นๆ ว่า <code>fb</code> → ลบช่อง URL เดิมออกแล้ว <strong>วางโค้ดที่คัดลอกไว้</strong> → กดบันทึก</li>
-              <li><strong>ใช้งานจริง:</strong> เปิดคลิปในกลุ่มส่วนตัวบน Samsung Browser / Chrome (ที่ล็อกอิน Facebook แล้ว) → แตะช่อง URL ด้านบน พิมพ์คำว่า <code>fb</code> แล้วแตะบุ๊กมาร์กที่บันทึกไว้ ระบบจะดึงคลิปและเปิดกลับมาหน้านี้พร้อมบีบอัดทันที</li>
+              <li>เปิดเว็บนี้ใน <strong>Google Chrome</strong> แล้วแตะ <strong>"คัดลอกโค้ด Bookmarklet"</strong> ด้านบน</li>
+              <li><strong>สร้างบุ๊กมาร์ก 1 ครั้ง:</strong> กดเมนู ⋮ → รูปดาว (บุ๊กมาร์กหน้านี้) → แตะ <strong>แก้ไข</strong> → ตั้งชื่อสั้นๆ ว่า <code>fb</code> → ลบช่อง URL เดิมแล้ว <strong>วางโค้ดที่คัดลอกไว้</strong> → กดย้อนกลับเพื่อบันทึก</li>
+              <li><strong>ใช้งานจริง:</strong> เปิดคลิปในกลุ่มส่วนตัวบน Chrome (ที่ล็อกอิน Facebook แล้ว) → กดเล่น 1 วินาที → แตะช่อง URL ด้านบน พิมพ์ <code>fb</code> แล้วแตะบุ๊กมาร์กที่บันทึกไว้ ระบบจะดึงคลิปกลับมาหน้านี้ทันที</li>
             </ol>
           </div>
 
-          <!-- Method 2: HTML Page Source Fallback -->
+          <!-- Method 2: view-source & HTML Page Source Fallback (Works on Samsung Browser!) -->
           <div class="source-fallback-block">
             <div class="source-intro">
               <div>
-                <h3 class="sub-section-title">วิธีที่ 2: วาง HTML Page Source (สำรอง)</h3>
-                <p>คัดลอกโค้ดจาก <code>view-source:</code> หรือกด <kbd>Ctrl</kbd>+<kbd>U</kbd> → <kbd>Ctrl</kbd>+<kbd>A</kbd> → <kbd>Ctrl</kbd>+<kbd>C</kbd> แล้ววางด้านล่าง (รองรับการจับคู่ภาพ+เสียง DASH อัตโนมัติ)</p>
+                <h3 class="sub-section-title">วิธีที่ 2: ใช้ <code>view-source:</code> / HTML Page Source (ใช้ได้บน Samsung Browser)</h3>
+                <p>วางลิงก์โพสต์ Facebook ด้านล่างเพื่อสร้างลิงก์ <code>view-source:</code> นำไปเปิดใน Samsung Browser (ที่ล็อกอิน Facebook อยู่) แล้วเลือกทั้งหมด → คัดลอก มาวางในกล่องโค้ด HTML</p>
               </div>
               <div class="source-toolbar">
                 <button type="button" id="fb-sample-btn" class="btn btn-sm">โหลดตัวอย่าง</button>
                 <button type="button" id="fb-clear-btn" class="btn btn-sm btn-ghost">ล้างข้อความ</button>
               </div>
+            </div>
+
+            <div class="vs-helper-row">
+              <input
+                type="url"
+                id="vs-url-input"
+                class="text-input"
+                placeholder="วางลิงก์โพสต์คลิปในกลุ่มส่วนตัว Facebook เพื่อสร้างลิงก์ view-source:"
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <button type="button" id="copy-vs-btn" class="btn btn-tonal">คัดลอกลิงก์ view-source:</button>
             </div>
 
             <textarea

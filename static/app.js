@@ -354,6 +354,19 @@
         }
         if(bv)v=bv;
       }
+      if(!v&&window.performance&&performance.getEntriesByType){
+        var es=performance.getEntriesByType('resource')||[];
+        var mp4s=[];
+        for(var p=0;p<es.length;p++){
+          var n=es[p].name||'';
+          if(/fbcdn\\.net/i.test(n)&&/\\.mp4/i.test(n)){
+            var clean=n.replace(/[&?]bytestart=\\d+/gi,'').replace(/[&?]byteend=\\d+/gi,'');
+            mp4s.push({u:clean,sz:es[p].transferSize||0});
+          }
+        }
+        mp4s.sort(function(x,y){return y.sz-x.sz;});
+        if(mp4s.length)v=mp4s[0].u;
+      }
       if(!v){
         var vids=document.querySelectorAll('video');
         for(var j=0;j<vids.length&&!v;j++){
@@ -362,16 +375,17 @@
         }
       }
       if(!v){
-        alert('ไม่พบวิดีโอในหน้านี้ กรุณาเปิดเข้าไปที่หน้าโพสต์วิดีโอแล้วกดเล่นสัก 1 วินาทีก่อนแตะบุ๊กมาร์กอีกครั้งครับ');
+        alert('No video found on this page yet. Open the video post, press Play for 1 second, then tap this bookmark again.');
         return;
       }
       var mt=document.querySelector('meta[property="og:title"]');
       var t=((mt&&mt.content)||document.title||'facebook-video').replace(/\\s*\\|\\s*Facebook\\s*$/i,'').trim().slice(0,90);
       var q='v='+encodeURIComponent(v)+(a?'&a='+encodeURIComponent(a):'')+(t?'&t='+encodeURIComponent(t):'');
-      window.location.href=O+'/#'+q;
+      window.location.href=O+'/'+String.fromCharCode(35)+q;
     })(${JSON.stringify(appOrigin)});`;
 
-    return 'javascript:' + fnSrc.replace(/\n\s*/g, '');
+    const compact = fnSrc.replace(/\n\s*/g, '');
+    return 'javascript:' + encodeURIComponent(compact);
   }
 
   function setupBookmarklet() {
@@ -380,7 +394,7 @@
       bookmarkletDragLink.setAttribute('href', code);
       bookmarkletDragLink.addEventListener('click', (e) => {
         e.preventDefault();
-        showToast('บนคอมพิวเตอร์ให้ลากปุ่มนี้ไปวางบนแถบ Bookmarks (บนมือถือให้กดปุ่ม "คัดลอกโค้ด Bookmarklet")', 'info', 4200);
+        showToast('บนคอมพิวเตอร์ให้ลากปุ่มนี้ไปวางบนแถบ Bookmarks (บนมือถือให้เปิดใน Chrome แล้วกดปุ่มคัดลอก)', 'info', 4200);
       });
     }
     if (copyBookmarkletBtn) {
@@ -389,10 +403,37 @@
         if (ok) {
           const prev = copyBookmarkletBtn.innerHTML;
           copyBookmarkletBtn.textContent = 'คัดลอกโค้ด Bookmarklet แล้ว!';
-          showToast('คัดลอกโค้ดแล้ว — นำไปวางในช่อง URL ของบุ๊กมาร์กชื่อ fb ได้เลย', 'success', 4200);
+          showToast('คัดลอกโค้ดแล้ว — วางลงช่อง URL ของบุ๊กมาร์กชื่อ fb ใน Google Chrome ได้เลย', 'success', 4200);
           setTimeout(() => { copyBookmarkletBtn.innerHTML = prev; }, 2200);
         } else {
           showToast('คัดลอกอัตโนมัติไม่สำเร็จ กรุณาลองอีกครั้ง', 'error');
+        }
+      });
+    }
+
+    const vsUrlInput = document.getElementById('vs-url-input');
+    const copyVsBtn = document.getElementById('copy-vs-btn');
+    if (vsUrlInput && copyVsBtn) {
+      copyVsBtn.addEventListener('click', async () => {
+        let raw = vsUrlInput.value.trim();
+        if (!raw) {
+          showToast('กรุณาวางลิงก์โพสต์ Facebook ก่อนครับ', 'warning', 2800);
+          vsUrlInput.focus();
+          return;
+        }
+        raw = raw.replace(/^view-source:/i, '').trim();
+        if (!/^https?:\/\//i.test(raw)) {
+          showToast('กรุณาวางลิงก์ที่ขึ้นต้นด้วย https:// ครับ', 'warning', 2800);
+          return;
+        }
+        const vsLink = `view-source:${raw}`;
+        const ok = await copyText(vsLink);
+        if (ok) {
+          showToast('คัดลอกลิงก์ view-source: แล้ว! นำไปวางที่ช่อง URL ของ Samsung Browser แล้วเลือกทั้งหมด → คัดลอก มาวางด้านล่าง', 'success', 5500);
+        } else {
+          vsUrlInput.value = vsLink;
+          vsUrlInput.select();
+          showToast('คัดลอกอัตโนมัติไม่สำเร็จ — กดคัดลอกลิงก์ view-source: จากช่องด้านบนได้เลย', 'info', 4500);
         }
       });
     }
