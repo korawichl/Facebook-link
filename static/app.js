@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  const COOKIE_STORAGE_KEY = 'fb_temp_cookies';
+
   /* ========================================================================
      State
      ======================================================================== */
@@ -8,6 +10,8 @@
     mode: 'preset',
     preset: 'balanced',
     targetMb: 15,
+    audioUrl: null,
+    cookies: '',
     currentJobId: null,
     pollTimer: null,
     lastProbedUrl: null,
@@ -38,6 +42,20 @@
   const probeTitle = document.getElementById('probe-title');
   const probeDuration = document.getElementById('probe-duration');
   const probeSize = document.getElementById('probe-size');
+
+  const pairedAudioBanner = document.getElementById('paired-audio-banner');
+  const clearAudioBtn = document.getElementById('clear-audio-btn');
+
+  const cookieDrawerToggle = document.getElementById('cookie-drawer-toggle');
+  const cookieDrawer = document.getElementById('cookie-drawer');
+  const cookieStatusBadge = document.getElementById('cookie-status-badge');
+  const cookieFileInput = document.getElementById('cookie-file-input');
+  const cookieUploadBtn = document.getElementById('cookie-upload-btn');
+  const clearCookieBtn = document.getElementById('clear-cookie-btn');
+  const cookieTextInput = document.getElementById('cookie-text-input');
+
+  const copyBookmarkletBtn = document.getElementById('copy-bookmarklet-btn');
+  const bookmarkletDragLink = document.getElementById('bookmarklet-drag-link');
 
   const fbSourceInput = document.getElementById('fb-source-input');
   const fbSourceStats = document.getElementById('fb-source-stats');
@@ -86,7 +104,7 @@
   const toastContainer = document.getElementById('toast-container');
 
   /* ========================================================================
-     Formatting Helpers
+     Formatting & Clipboard Helpers
      ======================================================================== */
   function formatBytes(bytes) {
     if (!Number.isFinite(bytes) || bytes <= 0) return '—';
@@ -121,6 +139,31 @@
     el.textContent = message;
     toastContainer.appendChild(el);
     setTimeout(() => el.remove(), duration);
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fallback below
+      }
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
   }
 
   async function readResponseJsonSafe(resp) {
@@ -174,8 +217,221 @@
   tabSource.addEventListener('click', () => switchTab('source'));
   errorSwitchSourceBtn.addEventListener('click', () => {
     switchTab('source');
-    fbSourceInput.focus();
   });
+
+  /* ========================================================================
+     Paired DASH Audio State
+     ======================================================================== */
+  function setPairedAudioUrl(audioUrl) {
+    state.audioUrl = audioUrl || null;
+    pairedAudioBanner.classList.toggle('hidden', !state.audioUrl);
+  }
+
+  clearAudioBtn.addEventListener('click', () => {
+    setPairedAudioUrl(null);
+    showToast('ยกเลิกการรวมแทร็กเสียง DASH แล้ว', 'info', 2200);
+  });
+
+  /* ========================================================================
+     Temporary Facebook Cookies (sessionStorage only)
+     ======================================================================== */
+  function syncCookieUi() {
+    const raw = (state.cookies || '').trim();
+    clearCookieBtn.disabled = !raw;
+
+    if (!raw) {
+      cookieStatusBadge.className = 'cookie-status-badge';
+      cookieStatusBadge.textContent = 'ไม่ได้แนบ';
+      return;
+    }
+
+    const hasFbAuth = /\bc_user\b/i.test(raw) && /\bxs\b/i.test(raw);
+    if (hasFbAuth) {
+      cookieStatusBadge.className = 'cookie-status-badge active';
+      cookieStatusBadge.textContent = 'พร้อมใช้งาน (เฉพาะแท็บนี้)';
+    } else {
+      cookieStatusBadge.className = 'cookie-status-badge warn';
+      cookieStatusBadge.textContent = 'แนบแล้ว (ไม่พบ c_user/xs)';
+    }
+  }
+
+  function setTempCookies(value) {
+    state.cookies = (value || '').trim();
+    try {
+      if (state.cookies) {
+        sessionStorage.setItem(COOKIE_STORAGE_KEY, state.cookies);
+      } else {
+        sessionStorage.removeItem(COOKIE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
+    syncCookieUi();
+  }
+
+  cookieDrawerToggle.addEventListener('click', () => {
+    const isHidden = cookieDrawer.classList.toggle('hidden');
+    cookieDrawerToggle.setAttribute('aria-expanded', String(!isHidden));
+  });
+
+  cookieTextInput.addEventListener('input', () => {
+    setTempCookies(cookieTextInput.value);
+  });
+
+  cookieUploadBtn.addEventListener('click', () => cookieFileInput.click());
+  cookieFileInput.addEventListener('change', () => {
+    const file = cookieFileInput.files && cookieFileInput.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      cookieTextInput.value = content;
+      setTempCookies(content);
+      showToast(`โหลดไฟล์ ${file.name} ชั่วคราวแล้ว (เก็บเฉพาะแท็บนี้)`, 'success', 2800);
+    };
+    reader.readAsText(file);
+    cookieFileInput.value = '';
+  });
+
+  clearCookieBtn.addEventListener('click', () => {
+    cookieTextInput.value = '';
+    setTempCookies('');
+    showToast('ล้าง Cookies ชั่วคราวเรียบร้อย', 'info', 2200);
+  });
+
+  function restoreSessionCookies() {
+    try {
+      const saved = sessionStorage.getItem(COOKIE_STORAGE_KEY);
+      if (saved) {
+        cookieTextInput.value = saved;
+        state.cookies = saved;
+      }
+    } catch {
+      // Ignore
+    }
+    syncCookieUi();
+  }
+
+  /* ========================================================================
+     Self-Contained Mobile Bookmarklet & Hash Receiver (#v=...&a=...&t=...)
+     ======================================================================== */
+  function buildBookmarkletCode(origin) {
+    const appOrigin = (origin || window.location.origin).replace(/\/+$/, '');
+    const fnSrc = `(function(O){
+      function u(s){
+        if(!s)return null;
+        s=s.replace(/\\\\\\\\u([0-9a-fA-F]{4})/g,'\\\\u$1')
+           .replace(/\\\\u([0-9a-fA-F]{4})/g,function(_,h){return String.fromCharCode(parseInt(h,16));})
+           .replace(/\\\\+\\//g,'/')
+           .replace(/\\\\"/g,'"')
+           .replace(/&amp;/gi,'&')
+           .trim()
+           .replace(/[\\\\"',;)\\]]+$/,'');
+        return /^https?:\\/\\//i.test(s)?s:null;
+      }
+      var h=document.documentElement.innerHTML||'';
+      var ks=['browser_native_hd_url','playable_url_quality_hd','hd_src_no_ratelimit','hd_src','browser_native_sd_url','playable_url','sd_src_no_ratelimit','sd_src'];
+      var v=null,a='';
+      for(var i=0;i<ks.length&&!v;i++){
+        var rx=new RegExp('\\\\\\\\?"'+ks[i]+'\\\\\\\\?"\\\\s*:\\\\s*\\\\\\\\?"(https?:[^"\\\\\\\\]*(?:\\\\\\\\.[^"\\\\\\\\]*)*)\\\\\\\\?"','i');
+        var m=rx.exec(h);
+        if(m&&m[1])v=u(m[1]);
+      }
+      if(!v){
+        var drx=/\\\\?"base_url\\\\?"\\s*:\\s*\\\\?"(https?:[^"\\\\]*(?:\\\\.[^"\\\\]*)*)\\\\?"/gi,dm,bv='',bh=-1;
+        while((dm=drx.exec(h))!==null){
+          var url=u(dm[1]);if(!url||!/\\.mp4/i.test(url))continue;
+          var s0=Math.max(0,dm.index-260),e0=Math.min(h.length,dm.index+dm[0].length+260);
+          var ob=h.lastIndexOf('{',dm.index),cb=h.indexOf('}',dm.index+dm[0].length);
+          var ctx=h.slice(ob>=s0?ob:s0,(cb!==-1&&cb<=e0)?cb+1:e0);
+          if(/mime_type\\\\?"\\s*:\\s*\\\\?"audio(?:\\\\+\\/|\\/)|audio(?:\\\\+\\/|\\/)mp4/i.test(ctx)){
+            if(!a)a=url;
+          }else{
+            var hm=/height\\\\?"\\s*:\\s*(\\d+)/i.exec(ctx);
+            var ht=hm?parseInt(hm[1],10):0;
+            if(!bv||ht>bh){bv=url;bh=ht;}
+          }
+        }
+        if(bv)v=bv;
+      }
+      if(!v){
+        var vids=document.querySelectorAll('video');
+        for(var j=0;j<vids.length&&!v;j++){
+          var s=vids[j].currentSrc||vids[j].src||'';
+          if(/^https?:\\/\\//i.test(s))v=s;
+        }
+      }
+      if(!v){
+        alert('ไม่พบวิดีโอในหน้านี้ กรุณาเปิดเข้าไปที่หน้าโพสต์วิดีโอแล้วกดเล่นสัก 1 วินาทีก่อนแตะบุ๊กมาร์กอีกครั้งครับ');
+        return;
+      }
+      var mt=document.querySelector('meta[property="og:title"]');
+      var t=((mt&&mt.content)||document.title||'facebook-video').replace(/\\s*\\|\\s*Facebook\\s*$/i,'').trim().slice(0,90);
+      var q='v='+encodeURIComponent(v)+(a?'&a='+encodeURIComponent(a):'')+(t?'&t='+encodeURIComponent(t):'');
+      window.location.href=O+'/#'+q;
+    })(${JSON.stringify(appOrigin)});`;
+
+    return 'javascript:' + fnSrc.replace(/\n\s*/g, '');
+  }
+
+  function setupBookmarklet() {
+    const code = buildBookmarkletCode(window.location.origin);
+    if (bookmarkletDragLink) {
+      bookmarkletDragLink.setAttribute('href', code);
+      bookmarkletDragLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        showToast('บนคอมพิวเตอร์ให้ลากปุ่มนี้ไปวางบนแถบ Bookmarks (บนมือถือให้กดปุ่ม "คัดลอกโค้ด Bookmarklet")', 'info', 4200);
+      });
+    }
+    if (copyBookmarkletBtn) {
+      copyBookmarkletBtn.addEventListener('click', async () => {
+        const ok = await copyText(code);
+        if (ok) {
+          const prev = copyBookmarkletBtn.innerHTML;
+          copyBookmarkletBtn.textContent = 'คัดลอกโค้ด Bookmarklet แล้ว!';
+          showToast('คัดลอกโค้ดแล้ว — นำไปวางในช่อง URL ของบุ๊กมาร์กชื่อ fb ได้เลย', 'success', 4200);
+          setTimeout(() => { copyBookmarkletBtn.innerHTML = prev; }, 2200);
+        } else {
+          showToast('คัดลอกอัตโนมัติไม่สำเร็จ กรุณาลองอีกครั้ง', 'error');
+        }
+      });
+    }
+  }
+
+  function hydrateFromHash() {
+    const hash = window.location.hash || '';
+    if (!hash || hash.length < 4) return;
+    const params = new URLSearchParams(hash.slice(1));
+    const v = params.get('v');
+    if (!v || !/^https?:\/\//i.test(v)) return;
+
+    const a = params.get('a');
+    const t = params.get('t');
+
+    videoUrlInput.value = v;
+    syncClearUrlBtn();
+    setPairedAudioUrl(a && /^https?:\/\//i.test(a) ? a : null);
+
+    if (t && !customFilenameInput.value.trim()) {
+      customFilenameInput.value = t.slice(0, 100);
+    }
+
+    switchTab('link');
+    try {
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch {
+      // Ignore
+    }
+
+    showToast(
+      state.audioUrl
+        ? 'รับลิงก์วิดีโอ + เสียง DASH จากกลุ่มส่วนตัวแล้ว เลือกขนาดแล้วกดบีบอัดได้เลย!'
+        : 'รับลิงก์วิดีโอจาก Bookmarklet แล้ว เลือกขนาดแล้วกดบีบอัดได้เลย!',
+      'success',
+      4500
+    );
+    document.getElementById('compression-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
 
   /* ========================================================================
      URL Input & Probe
@@ -184,7 +440,12 @@
     clearUrlBtn.classList.toggle('hidden', !videoUrlInput.value.trim());
   }
 
-  videoUrlInput.addEventListener('input', syncClearUrlBtn);
+  videoUrlInput.addEventListener('input', () => {
+    syncClearUrlBtn();
+    if (!videoUrlInput.value.trim()) {
+      setPairedAudioUrl(null);
+    }
+  });
   videoUrlInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -195,6 +456,7 @@
   clearUrlBtn.addEventListener('click', () => {
     videoUrlInput.value = '';
     syncClearUrlBtn();
+    setPairedAudioUrl(null);
     probeError.classList.add('hidden');
     probePreview.classList.add('hidden');
     state.lastProbedUrl = null;
@@ -208,12 +470,13 @@
       if (text && text.trim()) {
         videoUrlInput.value = text.trim();
         syncClearUrlBtn();
+        setPairedAudioUrl(null);
         probeVideoUrl();
       } else {
         showToast('คลิปบอร์ดว่างเปล่า', 'info');
       }
     } catch {
-      showToast('ไม่สามารถอ่านคลิปบอร์ดได้ กรุณากด Ctrl+V ในช่องลิงก์', 'warning');
+      showToast('ไม่สามารถอ่านคลิปบอร์ดได้ กรุณากดวางในช่องลิงก์โดยตรง', 'warning');
       videoUrlInput.focus();
     }
   });
@@ -236,7 +499,10 @@
       const resp = await fetch('/api/probe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({
+          url,
+          cookies: state.cookies || null,
+        }),
       });
       const data = await readResponseJsonSafe(resp);
       if (!resp.ok) {
@@ -286,7 +552,7 @@
   probeBtn.addEventListener('click', probeVideoUrl);
 
   /* ========================================================================
-     Facebook HTML Page Source Extractor (Fallback Mode)
+     Facebook HTML Page Source Extractor (with DASH Video + Audio Pairing)
      ======================================================================== */
   function decodeHtmlEntities(str) {
     if (!str || !str.includes('&')) return str;
@@ -317,12 +583,12 @@
 
   function extractFbVideosFromSource(html) {
     const found = new Map();
-    const add = (rawUrl, label, badgeClass, key, priority) => {
+    const add = (rawUrl, label, badgeClass, key, priority, extra = {}) => {
       const url = unescapeFbUrl(rawUrl);
       if (!url) return;
       const existing = found.get(url);
       if (!existing || priority > existing.priority) {
-        found.set(url, { url, label, badgeClass, key, priority });
+        found.set(url, { url, label, badgeClass, key, priority, isDash: Boolean(extra.isDash), isAudio: Boolean(extra.isAudio) });
       }
     };
 
@@ -351,6 +617,26 @@
       add(om[1], 'OG', 'fb-q-other', 'og:video', 70);
     }
 
+    // DASH base_url streams (brace-scoped context for audio vs video)
+    const dashRx = /\\?"base_url\\?"\s*:\s*\\?"(https?:[^"\\]*(?:\\.[^"\\]*)*)\\?"/gi;
+    let dm;
+    while ((dm = dashRx.exec(html)) !== null) {
+      const raw = dm[1];
+      if (!/\.mp4/i.test(raw)) continue;
+      const minStart = Math.max(0, dm.index - 260);
+      const maxEnd = Math.min(html.length, dm.index + dm[0].length + 260);
+      const ob = html.lastIndexOf('{', dm.index);
+      const cb = html.indexOf('}', dm.index + dm[0].length);
+      const ctx = html.slice(ob >= minStart ? ob : minStart, cb !== -1 && cb <= maxEnd ? cb + 1 : maxEnd);
+      const isAudio = /mime_type\\?"\s*:\s*\\?"audio(?:\\+\/|\/)|audio(?:\\+\/|\/)mp4/i.test(ctx);
+      if (isAudio) {
+        add(raw, 'DASH Audio', 'fb-q-other', 'base_url (audio)', 35, { isDash: true, isAudio: true });
+      } else {
+        const isHd = /height\\?"\s*:\s*(?:720|1080|1440|2160)\b/i.test(ctx);
+        add(raw, isHd ? 'DASH HD' : 'DASH Video', isHd ? 'fb-q-hd' : 'fb-q-sd', 'base_url', isHd ? 45 : 40, { isDash: true });
+      }
+    }
+
     const scanRx = /https?:(?:\\+\/|\/){2}[^\s"'<>]+/gi;
     let sm;
     while ((sm = scanRx.exec(html)) !== null) {
@@ -359,7 +645,10 @@
       }
     }
 
-    return Array.from(found.values()).sort((a, b) => b.priority - a.priority);
+    return Array.from(found.values()).sort((a, b) => {
+      if (a.isAudio !== b.isAudio) return a.isAudio ? 1 : -1;
+      return b.priority - a.priority;
+    });
   }
 
   function updateSourceStats() {
@@ -371,8 +660,10 @@
   fbSampleBtn.addEventListener('click', () => {
     const hd = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
     const sd = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4';
+    const dashV = 'https://video.fbkk2-1.fna.fbcdn.net/v/dash_720p_sample.mp4';
+    const dashA = 'https://video.fbkk2-1.fna.fbcdn.net/v/dash_audio_sample.mp4';
     const esc = (u) => u.replace(/\//g, '\\/').replace(/&/g, '\\u0026');
-    fbSourceInput.value = `<script type="application/json">{"video":{"browser_native_hd_url":"${esc(hd)}","browser_native_sd_url":"${esc(sd)}"}}<\/script>`;
+    fbSourceInput.value = `<script type="application/json">{"video":{"browser_native_hd_url":"${esc(hd)}","browser_native_sd_url":"${esc(sd)}","representations":[{"height":720,"mime_type":"video\\/mp4","base_url":"${esc(dashV)}"},{"mime_type":"audio\\/mp4","base_url":"${esc(dashA)}"}]}}<\/script>`;
     updateSourceStats();
     fbExtractBtn.click();
   });
@@ -392,6 +683,7 @@
     }
 
     const streams = extractFbVideosFromSource(html);
+    const detectedDashAudio = streams.find((s) => s.isAudio)?.url || null;
     fbExtractResults.innerHTML = '';
     fbExtractResults.classList.remove('hidden');
 
@@ -403,36 +695,42 @@
     streams.forEach((item) => {
       const card = document.createElement('div');
       card.className = 'fb-stream-card';
+      const pairNote = item.isDash && !item.isAudio && detectedDashAudio ? ' + เสียง DASH' : '';
       card.innerHTML = `
         <div class="fb-stream-info">
           <div class="fb-stream-badges">
             <span class="fb-q-badge ${item.badgeClass}">${escapeHtml(item.label)}</span>
-            <span class="fb-stream-key">${escapeHtml(item.key)}</span>
+            <span class="fb-stream-key">${escapeHtml(item.key)}${escapeHtml(pairNote)}</span>
           </div>
           <div class="fb-stream-url" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</div>
         </div>
         <div class="fb-stream-actions">
-          <button type="button" class="btn btn-sm btn-tonal use-stream-btn">เลือกเพื่อบีบอัด</button>
+          ${item.isAudio ? '' : '<button type="button" class="btn btn-sm btn-tonal use-stream-btn">เลือกเพื่อบีบอัด</button>'}
           <button type="button" class="btn btn-sm copy-stream-btn">คัดลอก</button>
           <a class="btn btn-sm" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">เปิด</a>
         </div>
       `;
 
-      card.querySelector('.use-stream-btn').addEventListener('click', () => {
-        videoUrlInput.value = item.url;
-        syncClearUrlBtn();
-        switchTab('link');
-        showToast(`นำลิงก์ ${item.label} ไปใส่พร้อมบีบอัดแล้ว`, 'success');
-        document.getElementById('compression-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
+      const useBtn = card.querySelector('.use-stream-btn');
+      if (useBtn) {
+        useBtn.addEventListener('click', () => {
+          videoUrlInput.value = item.url;
+          syncClearUrlBtn();
+          setPairedAudioUrl(item.isDash && detectedDashAudio ? detectedDashAudio : null);
+          switchTab('link');
+          showToast(
+            item.isDash && detectedDashAudio
+              ? `นำลิงก์ ${item.label} + แทร็กเสียง DASH ไปใส่พร้อมบีบอัดแล้ว`
+              : `นำลิงก์ ${item.label} ไปใส่พร้อมบีบอัดแล้ว`,
+            'success'
+          );
+          document.getElementById('compression-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      }
 
       card.querySelector('.copy-stream-btn').addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(item.url);
-          showToast('คัดลอกลิงก์แล้ว', 'success', 2000);
-        } catch {
-          showToast('คัดลอกอัตโนมัติไม่สำเร็จ', 'error');
-        }
+        const ok = await copyText(item.url);
+        showToast(ok ? 'คัดลอกลิงก์แล้ว' : 'คัดลอกอัตโนมัติไม่สำเร็จ', ok ? 'success' : 'error', 2000);
       });
 
       fbExtractResults.appendChild(card);
@@ -551,6 +849,8 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           url,
+          audio_url: state.audioUrl || null,
+          cookies: state.cookies || null,
           mode: state.mode,
           preset: state.preset,
           target_mb: targetMb,
@@ -657,7 +957,11 @@
   });
 
   // Boot
+  restoreSessionCookies();
+  setupBookmarklet();
   checkHealth();
   syncClearUrlBtn();
   updateSourceStats();
+  hydrateFromHash();
+  window.addEventListener('hashchange', hydrateFromHash);
 })();

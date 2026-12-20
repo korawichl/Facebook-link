@@ -1281,6 +1281,225 @@ kbd {
   }
 }
 
+/* ==========================================================================
+   Paired DASH Audio Banner, Cookie Drawer & Mobile Bookmarklet
+   ========================================================================== */
+.paired-audio-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald-border);
+  color: var(--emerald-text);
+  font-size: 0.82rem;
+}
+
+.paired-audio-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cookie-drawer-box {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.cookie-drawer-toggle {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 0.83rem;
+  font-weight: 500;
+  text-align: left;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.cookie-drawer-toggle:hover {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+}
+
+.cookie-toggle-left,
+.cookie-toggle-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cookie-drawer-toggle .chevron {
+  transition: transform var(--transition-med);
+}
+
+.cookie-drawer-toggle[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+.cookie-status-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.cookie-status-badge.active {
+  background: var(--emerald-soft);
+  color: var(--emerald-text);
+  border: 1px solid var(--emerald-border);
+}
+
+.cookie-status-badge.warn {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  border: 1px solid var(--amber-border);
+}
+
+.cookie-drawer {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cookie-desc,
+.cookie-tip {
+  margin: 10px 0 0;
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.cookie-tip {
+  margin-top: 0;
+  color: var(--text-muted);
+}
+
+.cookie-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cookie-textarea {
+  width: 100%;
+  min-height: 88px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: #080A0F;
+  color: #DCE3EE;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.cookie-textarea:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.16);
+}
+
+.bookmarklet-card {
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-input);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bookmarklet-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.bookmarklet-title-row h3,
+.sub-section-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bookmarklet-head p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.bookmarklet-cta-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bookmarklet-copy-btn {
+  min-height: 44px;
+}
+
+.bookmarklet-drag-link {
+  min-height: 44px;
+}
+
+.mobile-steps {
+  margin: 0;
+  padding: 0 0 0 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.mobile-steps code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: #93C5FD;
+}
+
+.source-fallback-block {
+  padding-top: 14px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sub-section-title {
+  margin-bottom: 4px;
+}
+
 @media (max-width: 600px) {
   .app-shell {
     padding: 18px 14px 44px;
@@ -1332,6 +1551,29 @@ kbd {
 
   .fb-stream-actions .use-stream-btn {
     flex: 1;
+  }
+
+  .bookmarklet-cta-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bookmarklet-copy-btn {
+    width: 100%;
+  }
+
+  .bookmarklet-drag-link {
+    display: none;
+  }
+
+  .cookie-drawer-toggle {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+  }
+
+  .paired-audio-banner {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .url-row {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import os
@@ -15,7 +16,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Iterator, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -27,7 +28,8 @@ STATIC_DIR = BASE_DIR / "static"
 JOBS_ROOT = Path(tempfile.gettempdir()) / "video_dl_compressor_jobs"
 JOBS_ROOT.mkdir(parents=True, exist_ok=True)
 
-JOB_TTL_SECONDS = 30 * 60
+JOB_TTL_SECONDS = 15 * 60
+MAX_SOURCE_BYTES = 220 * 1024 * 1024
 MAX_CONCURRENT_JOBS = 2
 DIRECT_DL_TIMEOUT = 120
 USER_AGENT = (
@@ -47,10 +49,13 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 # ============================================================================
 class ProbeRequest(BaseModel):
     url: str = Field(..., min_length=1, max_length=4096)
+    cookies: Optional[str] = Field(default=None, max_length=65536)
 
 
 class CreateJobRequest(BaseModel):
     url: str = Field(..., min_length=1, max_length=4096)
+    audio_url: Optional[str] = Field(default=None, max_length=4096)
+    cookies: Optional[str] = Field(default=None, max_length=65536)
     mode: Literal["preset", "target_mb", "original"] = "preset"
     preset: Literal["high", "balanced", "small"] = "balanced"
     target_mb: Optional[float] = Field(default=None, ge=1.0, le=500.0)
@@ -196,6 +201,88 @@ def cleanup_old_jobs() -> None:
                     shutil.rmtree(child, ignore_errors=True)
             except OSError:
                 pass
+
+
+def evict_finished_jobs() -> None:
+    """Remove previously completed/errored jobs to keep Cloud Run tmpfs usage minimal."""
+    finished_ids = [
+        job_id
+        for job_id, job in list(JOBS.items())
+        if job.get("status") in ("done", "error")
+    ]
+    for job_id in finished_ids:
+        job = JOBS.pop(job_id, None)
+        if job and job.get("dir"):
+            shutil.rmtree(job["dir"], ignore_errors=True)
+
+
+def _normalize_cookies_to_netscape(raw_cookies: str) -> str:
+    """Accept Netscape cookies.txt or raw Cookie header (c_user=...; xs=...) and emit Netscape format."""
+    text = (raw_cookies or "").strip()
+    if not text:
+        return ""
+
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    netscape_rows: list[str] = []
+
+    for ln in lines:
+        if ln.startswith("#"):
+            continue
+        parts = ln.split("\t")
+        if len(parts) >= 7:
+            netscape_rows.append("\t".join(parts[:7]))
+
+    if netscape_rows:
+        return "# Netscape HTTP Cookie File\n" + "\n".join(netscape_rows) + "\n"
+
+    # Fallback: parse raw Cookie header string (e.g. "Cookie: c_user=123; xs=abc")
+    header_text = " ".join(ln for ln in lines if not ln.startswith("#"))
+    if header_text.lower().startswith("cookie:"):
+        header_text = header_text[7:].strip()
+
+    parsed_rows: list[str] = []
+    for pair in header_text.split(";"):
+        pair = pair.strip()
+        if not pair or "=" not in pair:
+            continue
+        name, val = pair.split("=", 1)
+        name = re.sub(r"[\r\n\t]", "", name.strip())
+        val = re.sub(r"[\r\n\t]", "", val.strip())
+        if not name or not val:
+            continue
+        parsed_rows.append(f".facebook.com\tTRUE\t/\tTRUE\t0\t{name}\t{val}")
+
+    if not parsed_rows:
+        return ""
+    return "# Netscape HTTP Cookie File\n" + "\n".join(parsed_rows) + "\n"
+
+
+@contextlib.contextmanager
+def _ephemeral_cookiefile(raw_cookies: Optional[str], target_dir: Optional[Path] = None) -> Iterator[Optional[Path]]:
+    """Write a temporary mode-0600 cookie file strictly for a single yt-dlp call, then unlink immediately."""
+    if not raw_cookies or not raw_cookies.strip():
+        yield None
+        return
+
+    normalized = _normalize_cookies_to_netscape(raw_cookies)
+    if not normalized:
+        yield None
+        return
+
+    base = target_dir if target_dir and target_dir.exists() else JOBS_ROOT
+    base.mkdir(parents=True, exist_ok=True)
+    cookie_path = base / f".cookies-{uuid.uuid4().hex[:10]}.txt"
+    fd = os.open(str(cookie_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(normalized)
+        os.chmod(cookie_path, 0o600)
+        yield cookie_path
+    finally:
+        try:
+            cookie_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def get_ffmpeg_bin() -> Optional[str]:
@@ -378,16 +465,26 @@ def _head_content_length(url: str) -> Optional[int]:
     return None
 
 
-def _friendly_extract_error(url: str, raw_err: str) -> str:
+def _friendly_extract_error(url: str, raw_err: str, has_cookies: bool = False) -> str:
     lower = (raw_err or "").lower()
+    if "larger than max-filesize" in lower or "max_filesize" in lower or "220 mb" in lower:
+        return (
+            "ไฟล์วิดีโอมีขนาดใหญ่เกินขีดจำกัดหน่วยความจำชั่วคราว (220 MB) "
+            "— แนะนำให้เลือกโหมด \"ไฟล์เล็กสุด · 360p\" หรือใช้ลิงก์ MP4 ตรงจาก Bookmarklet แทน"
+        )
     is_fb = any(k in url.lower() for k in ("facebook.com", "fb.watch", "fb.com"))
     if is_fb and any(
         k in lower
-        for k in ("login", "private", "cannot parse data", "not available", "permission", "cookie")
+        for k in ("login", "private", "cannot parse data", "not available", "permission", "cookie", "registered")
     ):
+        if has_cookies:
+            return (
+                "ไม่สามารถเข้าถึงคลิป Facebook กลุ่มส่วนตัวนี้ได้แม้แนบ Cookies แล้ว "
+                "(Cookies อาจหมดอายุหรือบัญชีไม่ได้อยู่ในกลุ่ม) — ลองใช้ปุ่ม Bookmarklet ในแท็บ \"กลุ่มส่วนตัว FB\" แทน"
+            )
         return (
-            "ไม่สามารถดึงคลิป Facebook นี้โดยตรงได้ (อาจเป็นคลิปส่วนตัวหรือต้องล็อกอิน) "
-            "— แนะนำให้สลับไปแท็บ \"วาง HTML Page Source\" เพื่อดึงลิงก์ MP4 แทน"
+            "ไม่สามารถดึงคลิป Facebook กลุ่มส่วนตัวนี้โดยตรงได้ (ต้องล็อกอินบัญชีสมาชิกกลุ่ม) "
+            "— แนะนำให้ใช้ปุ่ม Bookmarklet ในแท็บ \"กลุ่มส่วนตัว FB\" หรือแนบ Cookies ชั่วคราวด้านล่างครับ"
         )
     if "unsupported url" in lower:
         return "ยังไม่รองรับลิงก์รูปแบบนี้ ลองใช้ลิงก์วิดีโอโดยตรง (.mp4) หรือคัดลอกลิงก์โพสต์วิดีโอ"
@@ -403,60 +500,65 @@ def _friendly_extract_error(url: str, raw_err: str) -> str:
 # ============================================================================
 # yt-dlp & Direct Download Workers
 # ============================================================================
-def _probe_url_sync(url: str) -> dict[str, Any]:
+def _probe_url_sync(url: str, raw_cookies: Optional[str] = None) -> dict[str, Any]:
     yt_err_msg = ""
+    has_cookies = bool(raw_cookies and raw_cookies.strip())
     try:
         import yt_dlp  # type: ignore
 
-        ydl_opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            "skip_download": True,
-            "socket_timeout": 20,
-            "http_headers": {"User-Agent": USER_AGENT},
-        }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-            if isinstance(info, dict) and info.get("entries"):
-                info = next((e for e in info["entries"] if e), info)
-            if isinstance(info, dict):
-                filesize = info.get("filesize") or info.get("filesize_approx")
-                if not filesize and isinstance(info.get("requested_formats"), list):
-                    total = sum(
-                        f.get("filesize") or f.get("filesize_approx") or 0
-                        for f in info["requested_formats"]
-                    )
-                    filesize = total or None
-                if not filesize and info.get("url"):
-                    filesize = _head_content_length(info["url"])
+        with _ephemeral_cookiefile(raw_cookies) as cookie_path:
+            ydl_opts: dict[str, Any] = {
+                "quiet": True,
+                "no_warnings": True,
+                "noplaylist": True,
+                "skip_download": True,
+                "socket_timeout": 20,
+                "http_headers": {"User-Agent": USER_AGENT},
+            }
+            if cookie_path:
+                ydl_opts["cookiefile"] = str(cookie_path)
 
-                duration = float(info["duration"]) if info.get("duration") else None
-                width = int(info["width"]) if info.get("width") else None
-                height = int(info["height"]) if info.get("height") else None
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+                if isinstance(info, dict) and info.get("entries"):
+                    info = next((e for e in info["entries"] if e), info)
+                if isinstance(info, dict):
+                    filesize = info.get("filesize") or info.get("filesize_approx")
+                    if not filesize and isinstance(info.get("requested_formats"), list):
+                        total = sum(
+                            f.get("filesize") or f.get("filesize_approx") or 0
+                            for f in info["requested_formats"]
+                        )
+                        filesize = total or None
+                    if not filesize and info.get("url"):
+                        filesize = _head_content_length(info["url"])
 
-                if (duration is None or width is None or height is None) and (info.get("url") or url):
-                    probe_target = info.get("url") or url
-                    try:
-                        probe_target = validate_url(probe_target)
-                        fp = _probe_with_ffprobe(probe_target)
-                        duration = duration or fp.get("duration")
-                        width = width or fp.get("width")
-                        height = height or fp.get("height")
-                        filesize = filesize or fp.get("size")
-                    except HTTPException:
-                        pass
+                    duration = float(info["duration"]) if info.get("duration") else None
+                    width = int(info["width"]) if info.get("width") else None
+                    height = int(info["height"]) if info.get("height") else None
 
-                return {
-                    "title": info.get("title") or "Untitled Video",
-                    "thumbnail": info.get("thumbnail"),
-                    "duration": duration,
-                    "platform": detect_platform(url, info.get("extractor_key") or info.get("extractor")),
-                    "width": width,
-                    "height": height,
-                    "filesize_approx": int(filesize) if filesize else None,
-                    "original_url": url,
-                }
+                    if (duration is None or width is None or height is None) and (info.get("url") or url):
+                        probe_target = info.get("url") or url
+                        try:
+                            probe_target = validate_url(probe_target)
+                            fp = _probe_with_ffprobe(probe_target)
+                            duration = duration or fp.get("duration")
+                            width = width or fp.get("width")
+                            height = height or fp.get("height")
+                            filesize = filesize or fp.get("size")
+                        except HTTPException:
+                            pass
+
+                    return {
+                        "title": info.get("title") or "Untitled Video",
+                        "thumbnail": info.get("thumbnail"),
+                        "duration": duration,
+                        "platform": detect_platform(url, info.get("extractor_key") or info.get("extractor")),
+                        "width": width,
+                        "height": height,
+                        "filesize_approx": int(filesize) if filesize else None,
+                        "original_url": url,
+                    }
     except Exception as exc:
         yt_err_msg = str(exc)
 
@@ -476,7 +578,7 @@ def _probe_url_sync(url: str) -> dict[str, Any]:
             "original_url": url,
         }
 
-    raise RuntimeError(_friendly_extract_error(url, yt_err_msg or "Invalid media URL"))
+    raise RuntimeError(_friendly_extract_error(url, yt_err_msg or "Invalid media URL", has_cookies=has_cookies))
 
 
 def _select_ytdlp_format(mode: str, preset: str, target_mb: Optional[float]) -> str:
@@ -527,6 +629,7 @@ def _download_with_ytdlp_sync(
     mode: str = "preset",
     preset: str = "balanced",
     target_mb: Optional[float] = None,
+    raw_cookies: Optional[str] = None,
 ) -> tuple[Path, str, str]:
     import yt_dlp  # type: ignore
 
@@ -535,6 +638,8 @@ def _download_with_ytdlp_sync(
         if status == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             downloaded = d.get("downloaded_bytes") or 0
+            if downloaded > MAX_SOURCE_BYTES or total > MAX_SOURCE_BYTES:
+                raise RuntimeError("File is larger than max-filesize (220 MB)")
             if total > 0:
                 pct = 5 + min(1.0, downloaded / total) * 38
                 job["progress"] = round(pct, 1)
@@ -543,44 +648,56 @@ def _download_with_ytdlp_sync(
             job["progress"] = 44.0
             job["stage_label"] = "กำลังรวมไฟล์เสียงและภาพ..."
 
-    ydl_opts = {
-        "format": _select_ytdlp_format(mode, preset, target_mb),
-        "merge_output_format": "mp4",
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-        "outtmpl": str(job_dir / "source.%(ext)s"),
-        "progress_hooks": [hook],
-        "socket_timeout": 30,
-        "retries": 3,
-        "concurrent_fragment_downloads": 4,
-        "http_headers": {"User-Agent": USER_AGENT},
-    }
-    ffmpeg_bin = get_ffmpeg_bin()
-    if ffmpeg_bin:
-        ydl_opts["ffmpeg_location"] = ffmpeg_bin
+    with _ephemeral_cookiefile(raw_cookies, job_dir) as cookie_path:
+        ydl_opts: dict[str, Any] = {
+            "format": _select_ytdlp_format(mode, preset, target_mb),
+            "merge_output_format": "mp4",
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "outtmpl": str(job_dir / "source.%(ext)s"),
+            "progress_hooks": [hook],
+            "socket_timeout": 30,
+            "retries": 3,
+            "concurrent_fragment_downloads": 4,
+            "max_filesize": MAX_SOURCE_BYTES,
+            "http_headers": {"User-Agent": USER_AGENT},
+        }
+        ffmpeg_bin = get_ffmpeg_bin()
+        if ffmpeg_bin:
+            ydl_opts["ffmpeg_location"] = ffmpeg_bin
+        if cookie_path:
+            ydl_opts["cookiefile"] = str(cookie_path)
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        if isinstance(info, dict) and info.get("entries"):
-            info = next((e for e in info["entries"] if e), info)
-        title = (info or {}).get("title") or "video"
-        platform = detect_platform(
-            url,
-            (info or {}).get("extractor_key") or (info or {}).get("extractor"),
-        )
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            if isinstance(info, dict) and info.get("entries"):
+                info = next((e for e in info["entries"] if e), info)
+            title = (info or {}).get("title") or "video"
+            platform = detect_platform(
+                url,
+                (info or {}).get("extractor_key") or (info or {}).get("extractor"),
+            )
 
     candidates = sorted(
         [p for p in job_dir.glob("source.*") if p.is_file() and not p.name.endswith(".part")],
         key=lambda p: (p.suffix.lower() != ".mp4", -p.stat().st_size),
     )
     if not candidates:
-        raise RuntimeError("ไม่พบไฟล์วิดีโอหลังจากดาวน์โหลดเสร็จสิ้น")
+        raise RuntimeError("ไม่พบไฟล์วิดีโอหลังจากดาวน์โหลดเสร็จสิ้น (อาจมีขนาดเกิน 220 MB)")
     return candidates[0], title, platform
 
 
-def _download_direct_sync(url: str, job_dir: Path, job: dict[str, Any]) -> tuple[Path, str, str]:
-    dest = job_dir / "source.mp4"
+def _download_direct_sync(
+    url: str,
+    job_dir: Path,
+    job: dict[str, Any],
+    dest_name: str = "source.mp4",
+    start_pct: float = 5.0,
+    end_pct: float = 44.0,
+    stage_label: str = "กำลังดาวน์โหลดไฟล์วิดีโอตรง...",
+) -> tuple[Path, str, str]:
+    dest = job_dir / dest_name
     opener = _build_opener()
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with opener.open(req, timeout=DIRECT_DL_TIMEOUT) as resp:
@@ -588,6 +705,8 @@ def _download_direct_sync(url: str, job_dir: Path, job: dict[str, Any]) -> tuple
         if "text/html" in ctype:
             raise RuntimeError("URL นี้คืนค่าเป็นหน้าเว็บไม่ใช่ไฟล์วิดีโอ")
         total = int(resp.headers.get("Content-Length") or 0)
+        if total > MAX_SOURCE_BYTES:
+            raise RuntimeError("ไฟล์วิดีโอมีขนาดใหญ่เกินขีดจำกัดหน่วยความจำชั่วคราว (220 MB)")
         downloaded = 0
         chunk_size = 256 * 1024
         with open(dest, "wb") as f:
@@ -595,11 +714,13 @@ def _download_direct_sync(url: str, job_dir: Path, job: dict[str, Any]) -> tuple
                 chunk = resp.read(chunk_size)
                 if not chunk:
                     break
-                f.write(chunk)
                 downloaded += len(chunk)
+                if downloaded > MAX_SOURCE_BYTES:
+                    raise RuntimeError("ไฟล์วิดีโอมีขนาดใหญ่เกินขีดจำกัดหน่วยความจำชั่วคราว (220 MB)")
+                f.write(chunk)
                 if total > 0:
-                    job["progress"] = round(5 + min(1.0, downloaded / total) * 39, 1)
-                job["stage_label"] = "กำลังดาวน์โหลดไฟล์วิดีโอตรง..."
+                    job["progress"] = round(start_pct + min(1.0, downloaded / total) * (end_pct - start_pct), 1)
+                job["stage_label"] = stage_label
 
     if not dest.exists() or dest.stat().st_size == 0:
         raise RuntimeError("ไฟล์ที่ดาวน์โหลดมีขนาด 0 ไบต์")
@@ -691,16 +812,26 @@ def _serialize_job(job: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def process_job(job_id: str) -> None:
+async def process_job(job_id: str, raw_cookies: Optional[str] = None) -> None:
     job = JOBS.get(job_id)
     if not job:
         return
 
     job_dir: Path = job["dir"]
     url: str = job["url"]
+    audio_url: Optional[str] = job.get("audio_url")
     mode: str = job["mode"]
     preset: str = job["preset"]
     target_mb: Optional[float] = job["target_mb"]
+    has_cookies = bool(raw_cookies and raw_cookies.strip())
+
+    def _cleanup_sources() -> None:
+        for p in job_dir.glob("source*"):
+            try:
+                if p.is_file():
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     try:
         async with JOB_SEMAPHORE:
@@ -708,31 +839,59 @@ async def process_job(job_id: str) -> None:
             job["stage_label"] = "กำลังดาวน์โหลดวิดีโอ..."
             job["progress"] = 5.0
 
-            # 1. Download via yt-dlp with direct URL fallback
+            # 1. Download via yt-dlp or separate DASH video + audio streams
             source_path: Optional[Path] = None
-            yt_err = ""
-            try:
+            audio_path: Optional[Path] = None
+
+            if audio_url:
                 source_path, title, platform = await asyncio.to_thread(
-                    _download_with_ytdlp_sync, url, job_dir, job, mode, preset, target_mb
+                    _download_direct_sync,
+                    url,
+                    job_dir,
+                    job,
+                    "source_video.mp4",
+                    5.0,
+                    34.0,
+                    "กำลังดาวน์โหลดไฟล์วิดีโอ (DASH)...",
                 )
-                job["title"] = title
+                audio_path, _, _ = await asyncio.to_thread(
+                    _download_direct_sync,
+                    audio_url,
+                    job_dir,
+                    job,
+                    "source_audio.mp4",
+                    34.0,
+                    44.0,
+                    "กำลังดาวน์โหลดแทร็กเสียง (DASH)...",
+                )
+                job["title"] = job.get("requested_filename") or title
                 job["platform"] = platform
-            except Exception as exc:
-                yt_err = str(exc)
-                # Try direct chunked download fallback
+            else:
+                yt_err = ""
                 try:
                     source_path, title, platform = await asyncio.to_thread(
-                        _download_direct_sync, url, job_dir, job
+                        _download_with_ytdlp_sync, url, job_dir, job, mode, preset, target_mb, raw_cookies
                     )
                     job["title"] = title
                     job["platform"] = platform
-                except Exception as dl_exc:
-                    raise RuntimeError(_friendly_extract_error(url, yt_err or str(dl_exc)))
+                except Exception as exc:
+                    yt_err = str(exc)
+                    # Try direct chunked download fallback
+                    try:
+                        source_path, title, platform = await asyncio.to_thread(
+                            _download_direct_sync, url, job_dir, job
+                        )
+                        job["title"] = title
+                        job["platform"] = platform
+                    except Exception as dl_exc:
+                        raise RuntimeError(
+                            _friendly_extract_error(url, yt_err or str(dl_exc), has_cookies=has_cookies)
+                        )
 
             if not source_path or not source_path.exists():
                 raise RuntimeError("ไม่พบไฟล์ต้นฉบับหลังจากดาวน์โหลด")
 
-            # 2. Probe source file
+            # 2. Probe source file(s)
             job["status"] = "processing"
             job["stage_label"] = "กำลังวิเคราะห์ขนาดและรายละเอียดไฟล์..."
             job["progress"] = 46.0
@@ -747,6 +906,15 @@ async def process_job(job_id: str) -> None:
             audio_codec = src_info.get("audio_codec")
             audio_bitrate_kbps = src_info.get("audio_bitrate_kbps")
 
+            if audio_path and audio_path.exists():
+                original_size += audio_path.stat().st_size
+                aud_info = await asyncio.to_thread(_probe_with_ffprobe, audio_path)
+                has_audio = True
+                audio_codec = aud_info.get("audio_codec") or audio_codec
+                audio_bitrate_kbps = aud_info.get("audio_bitrate_kbps") or audio_bitrate_kbps
+                if not duration and aud_info.get("duration"):
+                    duration = float(aud_info["duration"])
+
             job["original_size"] = original_size
             job["duration"] = duration or None
             job["resolution"] = format_resolution(src_width, src_height)
@@ -756,6 +924,11 @@ async def process_job(job_id: str) -> None:
             if not ffmpeg_bin:
                 raise RuntimeError("ไม่พบ ffmpeg ในระบบ กรุณาติดตั้ง ffmpeg ก่อน")
 
+            def _input_args() -> list[str]:
+                if audio_path and audio_path.exists():
+                    return ["-i", str(source_path), "-i", str(audio_path), "-map", "0:v:0", "-map", "1:a:0"]
+                return ["-i", str(source_path)]
+
             job["status"] = "compressing"
             job["progress"] = 50.0
 
@@ -764,8 +937,7 @@ async def process_job(job_id: str) -> None:
                 cmd = [
                     ffmpeg_bin,
                     "-y",
-                    "-i",
-                    str(source_path),
+                    *_input_args(),
                     "-c",
                     "copy",
                     "-movflags",
@@ -773,9 +945,18 @@ async def process_job(job_id: str) -> None:
                     str(output_path),
                 ]
                 await run_ffmpeg_with_progress(
-                    cmd, duration, 50.0, 96.0, job, "กำลังจัดเรียงไฟล์ต้นฉบับ (MP4 Faststart)..."
+                    cmd,
+                    duration,
+                    50.0,
+                    96.0,
+                    job,
+                    "กำลังรวมภาพและเสียงต้นฉบับ..." if audio_path else "กำลังจัดเรียงไฟล์ต้นฉบับ (MP4 Faststart)...",
                 )
-                job["note"] = "ดาวน์โหลดแบบต้นฉบับโดยไม่บีบอัดซ้ำ"
+                job["note"] = (
+                    "รวมภาพและเสียง DASH ต้นฉบับโดยไม่เข้ารหัสซ้ำ"
+                    if audio_path
+                    else "ดาวน์โหลดแบบต้นฉบับโดยไม่บีบอัดซ้ำ"
+                )
 
             elif mode == "preset":
                 preset_map = {
@@ -820,8 +1001,7 @@ async def process_job(job_id: str) -> None:
                     cmd = [
                         ffmpeg_bin,
                         "-y",
-                        "-i",
-                        str(source_path),
+                        *_input_args(),
                         "-c",
                         "copy",
                         "-movflags",
@@ -834,7 +1014,7 @@ async def process_job(job_id: str) -> None:
                     job["note"] = "ไฟล์ต้นฉบับมีความละเอียดและขนาดกะทัดรัดอยู่แล้ว — จัดเตรียมไฟล์ทันทีโดยไม่ต้องเข้ารหัสซ้ำ"
                 else:
                     vf = _build_scale_vf(src_width, src_height, cfg["max_h"])
-                    cmd = [ffmpeg_bin, "-y", "-threads", "0", "-i", str(source_path)]
+                    cmd = [ffmpeg_bin, "-y", "-threads", "0", *_input_args()]
                     if vf:
                         cmd += ["-vf", vf]
                     cmd += [
@@ -859,6 +1039,8 @@ async def process_job(job_id: str) -> None:
                     await run_ffmpeg_with_progress(
                         cmd, duration, 50.0, 98.0, job, f"กำลังบีบอัดวิดีโอความเร็วสูง ({cfg['label']})..."
                     )
+                    if audio_path:
+                        job["note"] = f"รวมภาพ+เสียง DASH และบีบอัดเป็น {cfg['label']}"
 
             elif mode == "target_mb":
                 clamped_mb = max(1.0, min(500.0, float(target_mb or 15.0)))
@@ -867,8 +1049,7 @@ async def process_job(job_id: str) -> None:
                     cmd = [
                         ffmpeg_bin,
                         "-y",
-                        "-i",
-                        str(source_path),
+                        *_input_args(),
                         "-c",
                         "copy",
                         "-movflags",
@@ -912,7 +1093,7 @@ async def process_job(job_id: str) -> None:
                         max_h = 1080
 
                     vf = _build_scale_vf(src_width, src_height, max_h)
-                    cmd = [ffmpeg_bin, "-y", "-threads", "0", "-i", str(source_path)]
+                    cmd = [ffmpeg_bin, "-y", "-threads", "0", *_input_args()]
                     if vf:
                         cmd += ["-vf", vf]
                     cmd += [
@@ -944,9 +1125,11 @@ async def process_job(job_id: str) -> None:
                     )
                     job["note"] = f"บีบอัดความเร็วสูง (เป้าหมาย ≤ {clamped_mb:g} MB · {video_kbps} kbps วิดีโอ)"
 
-            # 4. Finalize & probe compressed file
+            # 4. Finalize, immediately free source files from tmpfs, & probe compressed file
             if not output_path.exists() or output_path.stat().st_size == 0:
                 raise RuntimeError("ไม่พบไฟล์ผลลัพธ์หลังการบีบอัด")
+
+            _cleanup_sources()
 
             out_info = await asyncio.to_thread(_probe_with_ffprobe, output_path)
             compressed_size = output_path.stat().st_size
@@ -971,6 +1154,7 @@ async def process_job(job_id: str) -> None:
             job["status"] = "done"
 
     except Exception as exc:
+        _cleanup_sources()
         job["status"] = "error"
         job["stage_label"] = "เกิดข้อผิดพลาด"
         job["error"] = str(exc)
@@ -994,7 +1178,7 @@ async def health() -> dict[str, Any]:
 async def probe_video(payload: ProbeRequest) -> dict[str, Any]:
     url = validate_url(payload.url)
     try:
-        info = await asyncio.to_thread(_probe_url_sync, url)
+        info = await asyncio.to_thread(_probe_url_sync, url, payload.cookies)
         return info
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -1003,7 +1187,9 @@ async def probe_video(payload: ProbeRequest) -> dict[str, Any]:
 @app.post("/api/jobs")
 async def create_job(payload: CreateJobRequest) -> dict[str, Any]:
     cleanup_old_jobs()
+    evict_finished_jobs()
     url = validate_url(payload.url)
+    audio_url = validate_url(payload.audio_url) if payload.audio_url and payload.audio_url.strip() else None
 
     tools = get_tool_versions()
     if not tools["ffmpeg"]:
@@ -1021,6 +1207,7 @@ async def create_job(payload: CreateJobRequest) -> dict[str, Any]:
         "created_at": time.time(),
         "dir": job_dir,
         "url": url,
+        "audio_url": audio_url,
         "mode": payload.mode,
         "preset": payload.preset,
         "target_mb": payload.target_mb,
@@ -1043,7 +1230,7 @@ async def create_job(payload: CreateJobRequest) -> dict[str, Any]:
         "error": None,
     }
 
-    asyncio.create_task(process_job(job_id))
+    asyncio.create_task(process_job(job_id, raw_cookies=payload.cookies))
     return {"job_id": job_id}
 
 

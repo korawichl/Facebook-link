@@ -63,10 +63,10 @@
             aria-controls="panel-source"
           >
             <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-              <polyline points="16 18 22 12 16 6"></polyline>
-              <polyline points="8 6 2 12 8 18"></polyline>
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
             </svg>
-            วาง HTML Page Source (FB ส่วนตัว)
+            กลุ่มส่วนตัว FB
           </button>
         </div>
 
@@ -106,6 +106,18 @@
             </button>
           </div>
 
+          <!-- Paired DASH Audio Banner -->
+          <div id="paired-audio-banner" class="paired-audio-banner hidden" role="status">
+            <div class="paired-audio-text">
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              </svg>
+              <span>ตรวจพบแทร็กเสียง DASH คู่กัน — ระบบจะรวมภาพและเสียงให้อัตโนมัติตอนบีบอัด</span>
+            </div>
+            <button type="button" id="clear-audio-btn" class="btn btn-sm btn-ghost">เอาออก</button>
+          </div>
+
           <div class="platform-hints" aria-label="แพลตฟอร์มที่รองรับ">
             <span class="hint-label">รองรับ:</span>
             <span class="platform-chip">Facebook</span>
@@ -114,6 +126,50 @@
             <span class="platform-chip">Instagram</span>
             <span class="platform-chip">X</span>
             <span class="platform-chip">Direct .mp4</span>
+          </div>
+
+          <!-- Collapsible Temporary Cookies Drawer -->
+          <div class="cookie-drawer-box">
+            <button
+              type="button"
+              id="cookie-drawer-toggle"
+              class="cookie-drawer-toggle"
+              aria-expanded="false"
+              aria-controls="cookie-drawer"
+            >
+              <span class="cookie-toggle-left">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+                <span>กลุ่มส่วนตัว Facebook · แนบ Cookies ชั่วคราว</span>
+              </span>
+              <span class="cookie-toggle-right">
+                <span id="cookie-status-badge" class="cookie-status-badge">ไม่ได้แนบ</span>
+                <svg class="icon icon-sm chevron" viewBox="0 0 24 24" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </span>
+            </button>
+
+            <div id="cookie-drawer" class="cookie-drawer hidden">
+              <p class="cookie-desc">
+                สำหรับก๊อปลิงก์โพสต์จากแอป Facebook มาวางตรงๆ (เฉพาะกลุ่มที่คุณเป็นสมาชิกอยู่แล้ว) —
+                Cookies จะเก็บชั่วคราวในแท็บเบราว์เซอร์นี้เท่านั้น (<code>sessionStorage</code>) ไม่บันทึกบนเซิร์ฟเวอร์ และลบไฟล์ชั่วคราวทันทีหลังดึงคลิปเสร็จ
+              </p>
+              <div class="cookie-actions-row">
+                <input type="file" id="cookie-file-input" class="sr-only" accept=".txt,text/plain">
+                <button type="button" id="cookie-upload-btn" class="btn btn-sm">อัปโหลด cookies.txt</button>
+                <button type="button" id="clear-cookie-btn" class="btn btn-sm btn-ghost" disabled>ล้าง Cookies</button>
+              </div>
+              <textarea
+                id="cookie-text-input"
+                class="cookie-textarea"
+                spellcheck="false"
+                placeholder="วางเนื้อหาไฟล์ cookies.txt (Netscape format) หรือข้อความ Cookie เช่น c_user=...; xs=... ที่นี่"
+              ></textarea>
+              <p class="cookie-tip">ต้องการแบบไม่ต้องส่ง Cookies เลย? กดแท็บ <strong>กลุ่มส่วนตัว FB</strong> ด้านบนเพื่อใช้ปุ่ม Bookmarklet บนมือถือ Android ครับ</p>
+            </div>
           </div>
 
           <div id="probe-error" class="inline-alert error hidden" role="alert"></div>
@@ -144,35 +200,73 @@
           </div>
         </div>
 
-        <!-- Panel 2: FB HTML Page Source Fallback -->
+        <!-- Panel 2: Private FB Group (Mobile Bookmarklet + Page Source Fallback) -->
         <div id="panel-source" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-source">
-          <div class="source-intro">
-            <p>สำหรับคลิป Facebook ส่วนตัวหรือกลุ่มปิดที่ต้องล็อกอิน ให้เปิดคลิป กด <kbd>Ctrl</kbd>+<kbd>U</kbd> → <kbd>Ctrl</kbd>+<kbd>A</kbd> → <kbd>Ctrl</kbd>+<kbd>C</kbd> แล้ววางโค้ด HTML ด้านล่างเพื่อดึงลิงก์ MP4 ส่งไปบีบอัด</p>
-            <div class="source-toolbar">
-              <button type="button" id="fb-sample-btn" class="btn btn-sm">โหลดตัวอย่าง</button>
-              <button type="button" id="fb-clear-btn" class="btn btn-sm btn-ghost">ล้างข้อความ</button>
+          <!-- Method 1: Android Mobile Bookmarklet -->
+          <div class="bookmarklet-card">
+            <div class="bookmarklet-head">
+              <div>
+                <div class="bookmarklet-title-row">
+                  <h3>วิธีที่ 1: ปุ่ม Bookmarklet 1 แตะ (Samsung Browser / Chrome มือถือ)</h3>
+                  <span class="preset-tag tag-rec">ปลอดภัยสุด · ไม่ใช้ Cookies</span>
+                </div>
+                <p>ตั้งค่าครั้งเดียวบนเบราว์เซอร์มือถือ ใช้ดึงวิดีโอจากกลุ่มส่วนตัวที่คุณล็อกอินอยู่ (รวมถึงคลิปแบบแยกภาพ/เสียง DASH) ส่งกลับมาบีบอัดที่หน้านี้อัตโนมัติ</p>
+              </div>
             </div>
+
+            <div class="bookmarklet-cta-row">
+              <button type="button" id="copy-bookmarklet-btn" class="btn btn-primary bookmarklet-copy-btn">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                คัดลอกโค้ด Bookmarklet
+              </button>
+              <a id="bookmarklet-drag-link" class="btn btn-tonal bookmarklet-drag-link" href="#" title="สำหรับคอมพิวเตอร์: ลากปุ่มนี้ไปวางที่แถบ Bookmarks ได้เลย">
+                ดึงคลิป FB (ลากลงแถบบุ๊กมาร์กบน PC)
+              </a>
+            </div>
+
+            <ol class="mobile-steps">
+              <li><strong>แตะ "คัดลอกโค้ด Bookmarklet"</strong> ด้านบน</li>
+              <li><strong>สร้างบุ๊กมาร์ก 1 ครั้ง:</strong> กดรูปดาว (เพิ่มบุ๊กมาร์กหน้านี้) → กดแก้ไข → ตั้งชื่อสั้นๆ ว่า <code>fb</code> → ลบช่อง URL เดิมออกแล้ว <strong>วางโค้ดที่คัดลอกไว้</strong> → กดบันทึก</li>
+              <li><strong>ใช้งานจริง:</strong> เปิดคลิปในกลุ่มส่วนตัวบน Samsung Browser / Chrome (ที่ล็อกอิน Facebook แล้ว) → แตะช่อง URL ด้านบน พิมพ์คำว่า <code>fb</code> แล้วแตะบุ๊กมาร์กที่บันทึกไว้ ระบบจะดึงคลิปและเปิดกลับมาหน้านี้พร้อมบีบอัดทันที</li>
+            </ol>
           </div>
 
-          <textarea
-            id="fb-source-input"
-            class="source-textarea"
-            spellcheck="false"
-            placeholder="วางโค้ด HTML Page Source ของหน้าโพสต์/วิดีโอ Facebook ที่นี่..."
-          ></textarea>
+          <!-- Method 2: HTML Page Source Fallback -->
+          <div class="source-fallback-block">
+            <div class="source-intro">
+              <div>
+                <h3 class="sub-section-title">วิธีที่ 2: วาง HTML Page Source (สำรอง)</h3>
+                <p>คัดลอกโค้ดจาก <code>view-source:</code> หรือกด <kbd>Ctrl</kbd>+<kbd>U</kbd> → <kbd>Ctrl</kbd>+<kbd>A</kbd> → <kbd>Ctrl</kbd>+<kbd>C</kbd> แล้ววางด้านล่าง (รองรับการจับคู่ภาพ+เสียง DASH อัตโนมัติ)</p>
+              </div>
+              <div class="source-toolbar">
+                <button type="button" id="fb-sample-btn" class="btn btn-sm">โหลดตัวอย่าง</button>
+                <button type="button" id="fb-clear-btn" class="btn btn-sm btn-ghost">ล้างข้อความ</button>
+              </div>
+            </div>
 
-          <div class="source-actions">
-            <span id="fb-source-stats" class="mono-muted">0 chars</span>
-            <button type="button" id="fb-extract-btn" class="btn btn-tonal">
-              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-              ดึงลิงก์ MP4
-            </button>
+            <textarea
+              id="fb-source-input"
+              class="source-textarea"
+              spellcheck="false"
+              placeholder="วางโค้ด HTML Page Source ของหน้าโพสต์/วิดีโอ Facebook ที่นี่..."
+            ></textarea>
+
+            <div class="source-actions">
+              <span id="fb-source-stats" class="mono-muted">0 chars</span>
+              <button type="button" id="fb-extract-btn" class="btn btn-tonal">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                ดึงลิงก์ MP4
+              </button>
+            </div>
+
+            <div id="fb-extract-results" class="fb-extract-results hidden"></div>
           </div>
-
-          <div id="fb-extract-results" class="fb-extract-results hidden"></div>
         </div>
       </section>
 
@@ -398,7 +492,7 @@
     </main>
 
     <footer class="app-footer">
-      <span>ไฟล์ชั่วคราวจะถูกลบอัตโนมัติใน 30 นาที</span>
+      <span>ไฟล์ชั่วคราวจะถูกลบอัตโนมัติใน 15 นาที</span>
       <span>ใช้สำหรับดาวน์โหลดวิดีโอที่คุณมีสิทธิ์เข้าถึงเท่านั้น</span>
     </footer>
   </div>
