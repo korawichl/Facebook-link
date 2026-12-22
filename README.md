@@ -1,37 +1,79 @@
-# Video Downloader & Compressor
+# Facebook Video Learning Hub (V2.0)
 
-เว็บแอปสำหรับวางลิงก์วิดีโอ (Facebook, YouTube, TikTok, Instagram, X หรือ `.mp4` ตรง) เพื่อดาวน์โหลดและบีบอัดไฟล์ให้เล็กลงด้วย **FastAPI + yt-dlp + ffmpeg** พร้อมโหมดสำรอง **วาง HTML Page Source** สำหรับคลิป Facebook ที่ต้องใช้สิทธิ์การเข้าถึง
+A **mobile-first, 100% local-only Progressive Web Application (PWA)** for collecting Facebook educational video links (including Private Facebook Groups), importing authorized local video files, compressing videos locally with **FFmpeg.wasm**, organizing by subject/folder/tags, and watching offline — with **no cloud storage, no mandatory backend, and no user account/login**.
 
-## Requirements / ความต้องการระบบ
-- Python 3.10+
-- `ffmpeg` และ `ffprobe` (พร้อม `libx264` และ `aac`)
-- แพ็กเกจ Python ใน `requirements.txt` (`fastapi`, `uvicorn`, `yt-dlp`)
+---
 
-## Installation / การติดตั้ง
+## Core Architecture (V2.0)
+
+| Layer | Technology | Purpose |
+| :--- | :--- | :--- |
+| **Frontend** | React + TypeScript + Vite + Tailwind CSS | Premium minimalist dark charcoal + blue mobile-first UI |
+| **PWA & Offline** | `vite-plugin-pwa` + Workbox | Offline app shell & static asset caching (never caches Facebook pages) |
+| **Layer 1 Metadata DB** | Dexie.js + IndexedDB (Schema v2) | `videos`, `categories`, `folders`, `tags`, `videoTags`, `watchHistory`, `compressionJobs`, `importQueue`, `settings` |
+| **Layer 2 File Storage** | Origin Private File System (OPFS) | Stores `originals/`, `compressed/`, `thumbnails/`, `temp/` via atomic writes |
+| **Layer 3 Fallback** | Dedicated `fileBlobs` IndexedDB store | Automatic fallback when OPFS or `createWritable()` is unavailable |
+| **Video Compression** | `@ffmpeg/ffmpeg` + self-hosted `@ffmpeg/core` | Local Web Worker H.264 / AAC encoding (4 presets, no upscaling, mobile safety checks) |
+| **Manual Backup** | JSON + Individual File + JSZip | Native device downloads with 400 MB mobile ZIP RAM guard |
+
+---
+
+## Non-Negotiable Privacy & Local-Only Guarantees
+
+- **No Cloud Storage** — all video files and metadata stay strictly on your device.
+- **No Mandatory Backend** — builds to pure static files in `dist/`.
+- **No Accounts / Login / Tracking** — zero registration and zero external analytics.
+- **No Facebook Auth Bypass** — never extracts cookies, never scrapes Facebook, and never downloads private group videos automatically. Private Group links are saved as `Waiting for Video File` until you import an authorized local video file.
+
+---
+
+## Quick Start
+
 ```bash
-# Ubuntu / Debian
-sudo apt-get update && sudo apt-get install -y ffmpeg
+# Install dependencies (automatically copies local FFmpeg.wasm core to public/ffmpeg/)
+npm install
 
-# macOS (Homebrew)
-brew install ffmpeg
+# Run local development server (LAN accessible for testing on phone)
+npm run dev
 
-# ติดตั้ง Python dependencies
-pip install -r requirements.txt
+# Run unit & integration tests
+npm test
+
+# Type-check & build production static PWA bundle (dist/)
+npm run build
+
+# Preview production PWA build locally
+npm run preview
 ```
 
-## Run / วิธีใช้งาน
-```bash
-chmod +x start.sh
-./start.sh
-```
-จากนั้นเปิดเบราว์เซอร์ที่ `http://localhost:8000`
+---
 
-## Features / ฟีเจอร์หลัก
-- **รองรับหลายแพลตฟอร์ม:** Facebook, YouTube, TikTok, Instagram, X และลิงก์ `.mp4` โดยตรง
-- **โหมดสำรอง Facebook Page Source:** ดึงลิงก์ HD / SD `.mp4` จาก HTML Page Source แล้วเลือกส่งเข้าเครื่องมือบีบอัดได้ทันที
-- **บีบอัด 3 โหมด:**
-  - **Preset อัตโนมัติ:** ชัด (`720p`), สมดุล (`480p`), ไฟล์เล็กสุด (`360p`)
-  - **กำหนดขนาดเป้าหมาย (MB):** ใช้ `libx264` 2-pass encoding คุมบิตเรตให้ได้ขนาดใกล้เคียงที่ต้องการ (เช่น 8 MB, 15 MB, 25 MB, 50 MB)
-  - **ต้นฉบับ (MP4):** ดาวน์โหลดและรวมไฟล์แบบเร็วโดยไม่เข้ารหัสซ้ำ
-- **พรีวิวและเปรียบเทียบขนาด:** แสดงขนาดก่อน/หลัง, เปอร์เซ็นต์ที่ลดลง, ความละเอียด, เล่นตัวอย่างในหน้าเว็บ และดาวน์โหลดเป็นไฟล์ `.mp4`
-- **ความปลอดภัย:** ป้องกัน SSRF โดยบล็อก IP ภายใน/loopback และลบไฟล์ชั่วคราวอัตโนมัติหลังผ่านไป 30 นาที
+## Compression Presets
+
+| Preset | Max Height | CRF | Audio (AAC) | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Preset A · Ultra Small** | 480p | 29 | 64 kbps | Maximum storage savings; never upscales |
+| **Preset B · Small** | 720p | 28 | 96 kbps | Compact slides & lectures |
+| **Preset C · Balanced** | 720p | 25 | 128 kbps | Crisp code, formulas & speech clarity |
+| **Preset D · High Quality** | 1080p | 23 | 128 kbps | Fine details without upscaling |
+
+Original video files are **never overwritten or deleted automatically** during compression.
+
+---
+
+## Mobile Compatibility Matrix (Android vs iOS)
+
+| Capability | Android (Chrome / Installed PWA) | iPhone (Safari / Add to Home Screen) |
+| :--- | :--- | :--- |
+| **Local File Storage** | OPFS (`originals/`, `compressed/`, `thumbnails/`, `temp/`) | OPFS on iOS 16.4+; automatic IndexedDB Blob fallback on older Safari |
+| **Persistent Storage** | `navigator.storage.persist()` supported | Subject to iOS storage eviction under low free space — keep manual backups |
+| **Video Import** | Multi-select MP4, MOV, WEBM, MKV | MP4, MOV native; MKV requires compressing to MP4 (H.264/AAC) |
+| **FFmpeg.wasm** | Single-threaded Web Worker (foreground) | Single-threaded Web Worker (foreground only; keep inputs <250 MB) |
+| **Background Compression** | May pause if screen locks | Suspended by iOS; app detects interrupted jobs on reopen with one-tap Restart |
+| **Offline Playback** | HTML5 Video + 0.5x–2.0x + Fullscreen + PiP | HTML5 Video + 0.5x–2.0x + `webkitEnterFullscreen` |
+
+---
+
+## Legacy V1.0 Files
+
+The previous V1.0 Python FastAPI prototype (`app.py`, `static/`, `requirements.txt`, `start.sh`, `Procfile`) has been left intact in the repository for reference and is **not required or used** by the V2.0 Local-Only PWA.

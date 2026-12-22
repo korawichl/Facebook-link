@@ -1,0 +1,49 @@
+{
+  "name": "facebook-video-learning-hub",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Mobile-first, 100% local-only Progressive Web Application to collect Facebook group video links, import authorized local video files, compress offline with FFmpeg.wasm, and watch offline.",
+  "scripts": {
+    "postinstall": "node scripts/sync-ffmpeg-core.mjs",
+    "sync:ffmpeg": "node scripts/sync-ffmpeg-core.mjs",
+    "dev": "node scripts/sync-ffmpeg-core.mjs && vite --host",
+    "build": "node scripts/sync-ffmpeg-core.mjs && tsc -b --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview --host",
+    "test": "vitest run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/korawichl/Facebook-link.git"
+  },
+  "keywords": ["pwa", "local-first", "opfs", "indexeddb", "ffmpeg-wasm", "learning-hub"],
+  "bugs": {
+    "url": "https://github.com/korawichl/Facebook-link/issues"
+  },
+  "homepage": "https://github.com/korawichl/Facebook-link#readme",
+  "dependencies": {
+    "@ffmpeg/core": "^0.13.0",
+    "@ffmpeg/ffmpeg": "^0.13.0",
+    "@ffmpeg/util": "^0.13.0",
+    "dexie": "^4.4.7",
+    "jszip": "^3.10.2",
+    "lucide-react": "^1.95.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2",
+    "workbox-window": "^7.4.1"
+  }
+}

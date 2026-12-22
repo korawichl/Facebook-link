@@ -6,3 +6,9 @@ venv/
 .env*
 .firebaserc
 .DS_Store
+node_modules/
+dist/
+public/ffmpeg/
+*.tsbuildinfo
+
+
