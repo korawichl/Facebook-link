@@ -249,14 +249,23 @@ class LocalCompressionEngine {
     this.loadedBlobUrls = [];
   }
 
+  private getFfmpegAssetUrls(): { coreAssetUrl: string; wasmAssetUrl: string } {
+    const base = import.meta.env.BASE_URL || '/';
+    const origin = window.location.origin;
+    return {
+      coreAssetUrl: new URL(`${base}ffmpeg/ffmpeg-core.js`, origin).href,
+      wasmAssetUrl: new URL(`${base}ffmpeg/ffmpeg-core.wasm`, origin).href,
+    };
+  }
+
   /**
    * Pre-fetches the self-hosted FFmpeg.wasm core assets into the Service Worker cache
    * so offline compression works even if the user has never compressed before going offline.
    */
   async warmOfflineEngineCache(): Promise<{ ok: boolean; message: string }> {
     try {
-      const origin = window.location.origin;
-      const urls = [`${origin}/ffmpeg/ffmpeg-core.js`, `${origin}/ffmpeg/ffmpeg-core.wasm`];
+      const { coreAssetUrl, wasmAssetUrl } = this.getFfmpegAssetUrls();
+      const urls = [coreAssetUrl, wasmAssetUrl];
       for (const u of urls) {
         const res = await fetch(u, { cache: 'default' });
         if (!res.ok) {
@@ -289,11 +298,11 @@ class LocalCompressionEngine {
 
     onProgress?.(4, 'Loading local FFmpeg.wasm Web Worker...');
     const instance = new FFmpeg();
-    const origin = window.location.origin;
+    const { coreAssetUrl, wasmAssetUrl } = this.getFfmpegAssetUrls();
 
     const [coreURL, wasmURL] = await Promise.all([
-      toBlobURL(`${origin}/ffmpeg/ffmpeg-core.js`, 'text/javascript'),
-      toBlobURL(`${origin}/ffmpeg/ffmpeg-core.wasm`, 'application/wasm'),
+      toBlobURL(coreAssetUrl, 'text/javascript'),
+      toBlobURL(wasmAssetUrl, 'application/wasm'),
     ]);
     this.revokeLoadedBlobUrls();
     this.loadedBlobUrls = [coreURL, wasmURL];

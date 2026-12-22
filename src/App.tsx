@@ -178,7 +178,7 @@ export const App: React.FC = () => {
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <img
-              src="/icons/icon.svg"
+              src={`${import.meta.env.BASE_URL}icons/icon.svg`}
               alt=""
               className="h-8 w-8 shrink-0 rounded-lg"
             />
